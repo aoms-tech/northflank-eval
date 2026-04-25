@@ -1,0 +1,80 @@
+{
+  "apiVersion": "v1.2",
+  "name": "openwebui-byoc-cluster",
+  "description": "Create a Northflank BYOC Kubernetes cluster on AWS (us-east-1) using an existing cloud integration. Run once; set BYOC_CLUSTER_ID in .env from the run output for openwebui-byoc-project.",
+  "arguments": {
+    "AWS_INTEGRATION_ID": ""
+  },
+  "options": {
+    "autorun": false,
+    "concurrencyPolicy": "forbid"
+  },
+  "spec": {
+    "kind": "Workflow",
+    "spec": {
+      "type": "sequential",
+      "steps": [
+        {
+          "kind": "BYOCCluster",
+          "ref": "cluster",
+          "spec": {
+            "name": "openwebui-byoc",
+            "description": "BYOC cluster for Open Web UI (AWS us-east-1)",
+            "provider": "aws",
+            "region": "us-east-1",
+            "integrationId": "${args.AWS_INTEGRATION_ID}",
+            "aws": {
+              "subnetConfiguration": {
+                "mode": "default-subnets-for-azs",
+                "subnets": ["us-east-1a", "us-east-1b"]
+              }
+            },
+            "nodePools": [
+              {
+                "id": "openwebui-sys-np",
+                "providerId": "openwebui-system",
+                "nodeType": "t3.xlarge",
+                "nodeCount": 2,
+                "diskSize": 50,
+                "defaultPool": false,
+                "preemptible": false,
+                "availabilityZones": ["us-east-1a"]
+              },
+              {
+                "id": "openwebui-wrk-np",
+                "providerId": "openwebui-workload",
+                "nodeType": "t3.xlarge",
+                "nodeCount": 2,
+                "diskSize": 80,
+                "defaultPool": true,
+                "preemptible": false,
+                "availabilityZones": ["us-east-1b"]
+              }
+            ],
+            "settings": {
+              "requestModifiers": {
+                "services": { "cpu": 0.5, "memory": 0.8 },
+                "jobs": { "cpu": 0.5, "memory": 0.8 },
+                "builds": { "cpu": 0.2, "memory": 0.5 },
+                "addons": { "cpu": 0.5, "memory": 0.8 }
+              }
+            }
+          }
+        },
+        {
+          "kind": "Condition",
+          "ref": "cluster-running",
+          "spec": {
+            "kind": "BYOCCluster",
+            "spec": {
+              "data": {
+                "clusterId": "${refs.cluster.id}"
+              },
+              "type": "running"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

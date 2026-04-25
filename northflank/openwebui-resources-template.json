@@ -1,0 +1,148 @@
+{
+  "apiVersion": "v1.2",
+  "name": "openwebui-byoc-resources",
+  "description": "Deploys Open WebUI resources into the existing openwebui project. Safe to re-run on config changes.",
+  "arguments": {
+    "GOOGLE_CLIENT_ID": "",
+    "GOOGLE_CLIENT_SECRET": "",
+    "GOOGLE_WORKSPACE_DOMAIN": "",
+    "WEBUI_SECRET_KEY": "",
+    "OPENAI_API_BASE_URL": "",
+    "OPENAI_API_KEY": "",
+    "ENABLE_PASSWORD_AUTH": "true",
+    "ENABLE_OAUTH_SIGNUP": "false"
+  },
+  "options": {
+    "autorun": false,
+    "concurrencyPolicy": "queue"
+  },
+  "spec": {
+    "kind": "Workflow",
+    "spec": {
+      "type": "sequential",
+      "context": {
+        "projectId": "openwebui"
+      },
+      "steps": [
+        {
+          "kind": "DeploymentService",
+          "ref": "openwebui",
+          "spec": {
+            "name": "openwebui",
+            "description": "Open WebUI container (ghcr.io/open-webui/open-webui)",
+            "billing": {
+              "deploymentPlan": "nf-compute-200"
+            },
+            "deployment": {
+              "instances": 1,
+              "docker": {
+                "configType": "default"
+              },
+              "external": {
+                "imagePath": "ghcr.io/open-webui/open-webui:main"
+              },
+              "storage": {
+                "ephemeralStorage": {
+                  "storageSize": 2048
+                },
+                "shmSize": 128
+              }
+            },
+            "ports": [
+              {
+                "name": "http",
+                "internalPort": 8080,
+                "public": true,
+                "protocol": "HTTP",
+                "domains": [],
+                "security": {
+                  "policies": [],
+                  "credentials": []
+                },
+                "disableNfDomain": false
+              }
+            ],
+            "runtimeEnvironment": {}
+          }
+        },
+        {
+          "kind": "SecretGroup",
+          "ref": "openwebui-secrets",
+          "spec": {
+            "name": "openwebui-secrets",
+            "type": "secret",
+            "secretType": "environment-arguments",
+            "priority": 10,
+            "secrets": {
+              "variables": {
+                "WEBUI_URL": "https://${refs.openwebui.ports.0.dns}",
+                "WEBUI_SECRET_KEY": "${args.WEBUI_SECRET_KEY}",
+                "ENABLE_OAUTH_SIGNUP": "${args.ENABLE_OAUTH_SIGNUP}",
+                "ENABLE_OAUTH_PERSISTENT_CONFIG": "false",
+                "ENABLE_PASSWORD_AUTH": "${args.ENABLE_PASSWORD_AUTH}",
+                "GOOGLE_CLIENT_ID": "${args.GOOGLE_CLIENT_ID}",
+                "GOOGLE_CLIENT_SECRET": "${args.GOOGLE_CLIENT_SECRET}",
+                "OPENID_PROVIDER_URL": "https://accounts.google.com/.well-known/openid-configuration",
+                "GOOGLE_OAUTH_AUTHORIZE_PARAMS": "{\"hd\":\"${args.GOOGLE_WORKSPACE_DOMAIN}\"}",
+                "GOOGLE_OAUTH_ACCESS_TYPE": "offline",
+                "GOOGLE_OAUTH_PROMPT": "consent",
+                "CORS_ALLOW_ORIGIN": "https://${refs.openwebui.ports.0.dns}",
+                "OPENAI_API_BASE_URL": "${args.OPENAI_API_BASE_URL}",
+                "OPENAI_API_KEY": "${args.OPENAI_API_KEY}"
+              },
+              "files": {}
+            },
+            "addonDependencies": [],
+            "restrictions": {
+              "restricted": true,
+              "nfObjects": [
+                {
+                  "id": "${refs.openwebui.id}",
+                  "type": "service"
+                }
+              ],
+              "tags": []
+            }
+          }
+        },
+        {
+          "kind": "Volume",
+          "ref": "openwebui-data",
+          "spec": {
+            "name": "openwebui-data",
+            "mounts": [
+              {
+                "volumeMountPath": "",
+                "containerMountPath": "/app/backend/data"
+              }
+            ],
+                  "spec": {
+                    "accessMode": "ReadWriteOnce",
+                    "storageSize": 10240,
+                    "storageClassName": "ssd"
+                  },
+            "attachedObjects": [
+              {
+                "id": "${refs.openwebui.id}",
+                "type": "service"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "Condition",
+          "ref": "openwebui-running",
+          "spec": {
+            "kind": "Service",
+            "spec": {
+              "data": {
+                "serviceId": "${refs.openwebui.id}"
+              },
+              "type": "running"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

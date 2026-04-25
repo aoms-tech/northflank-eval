@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v1.2",
+  "name": "openwebui-byoc-project",
+  "description": "Creates the openwebui project on a BYOC cluster. Run once per environment.",
+  "arguments": {
+    "BYOC_CLUSTER_ID": "",
+    "TS_CLIENT_ID": "",
+    "TS_CLIENT_SECRET": "",
+    "TS_TAG": "tag:northflank"
+  },
+  "options": {
+    "autorun": false,
+    "concurrencyPolicy": "forbid"
+  },
+  "spec": {
+    "kind": "Workflow",
+    "spec": {
+      "type": "sequential",
+      "steps": [
+        {
+          "kind": "Project",
+          "ref": "project",
+          "spec": {
+            "name": "openwebui",
+            "description": "Open WebUI with Google OAuth and LiteLLM",
+            "color": "#6366F1",
+            "clusterId": "${args.BYOC_CLUSTER_ID}",
+            "networking": {
+              "allowedIngressProjects": []
+            }
+          }
+        }
+      ]
+    }
+  }
+}
