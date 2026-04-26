@@ -6,6 +6,10 @@ Environment (set before `locust`):
   or WEBUI_TOKEN — Bearer token (skips signin)
 Optional:
   CHAT_MODEL — model id for /api/chat/completions (default: first model from /api/models)
+
+Token pre-fetch (recommended for large VU counts to avoid auth rate limiting):
+  Run start-locust.sh — it pre-signs all users from users.csv and writes tokens.csv.
+  on_start() will pop a token from that pool instead of making a live auth call.
 """
 
 from __future__ import annotations
@@ -13,11 +17,29 @@ from __future__ import annotations
 import csv
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
 import requests
 from locust import HttpUser, between, events, task
+
+_token_lock = threading.Lock()
+_token_pool: list[str] = []
+
+
+@events.init.add_listener
+def _load_token_pool(environment, **_kw) -> None:
+    tokens_csv = Path(__file__).resolve().parent / "tokens.csv"
+    if not tokens_csv.is_file():
+        return
+    with tokens_csv.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            t = row.get("token", "").strip()
+            if t:
+                _token_pool.append(t)
+    if _token_pool:
+        print(f"[locustfile] Loaded {len(_token_pool)} pre-fetched tokens from tokens.csv")
 
 
 def _fire_request_event(
@@ -41,11 +63,22 @@ class OpenWebUIUser(HttpUser):
     wait_time = between(3, 10)
 
     def on_start(self) -> None:
-        self.token: str | None = os.environ.get("WEBUI_TOKEN")
         self.chat_model = os.environ.get("CHAT_MODEL", "").strip()
+
+        # 1. Pre-fetched token pool (avoids concurrent sign-in rate limiting)
+        with _token_lock:
+            if _token_pool:
+                self.token: str | None = _token_pool.pop(0)
+                self.client.headers.update({"Authorization": f"Bearer {self.token}"})
+                return
+
+        # 2. Single shared token passed via env
+        self.token = os.environ.get("WEBUI_TOKEN") or None
         if self.token:
             self.client.headers.update({"Authorization": f"Bearer {self.token}"})
             return
+
+        # 3. Live sign-in using users.csv or WEBUI_EMAIL+WEBUI_PASSWORD
         email = os.environ.get("WEBUI_EMAIL", "")
         password = os.environ.get("WEBUI_PASSWORD", "")
         users_csv = Path(__file__).resolve().parent / "users.csv"

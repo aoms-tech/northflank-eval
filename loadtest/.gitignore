@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+results/
+*.generated.pdf
+users.csv
+tokens.csv
+.DS_Store
