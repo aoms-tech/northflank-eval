@@ -26,6 +26,41 @@ Northflank organizes infrastructure in a hierarchy:
 
 Most commands require `--project <projectId>` and `--service <serviceId>` (or `--addon`, `--job`). The CLI has a context system that supplies defaults.
 
+## Secrets handling — NEVER expose values in the terminal
+
+**Never write secret values inline in commands or output.** All credentials for this project live in `.env` (gitignored). The authoritative list of available variables is in `.env.example` at the repo root — read it to know what is available before constructing any command.
+
+Always source secrets from `.env`:
+
+```bash
+# Read .env.example first to see what variables are available
+cat .env.example
+
+# Source .env before running commands that need credentials
+set -a && source .env && set +a
+
+# Reference variables by name — never paste their values
+northflank login --token "$NF_API_TOKEN"
+northflank list templates --teamId "$NF_TEAM_ID" -o json
+```
+
+Key variables defined in `.env.example` for this project:
+
+| Variable | Purpose |
+| --- | --- |
+| `NF_API_TOKEN` | Northflank CLI / API authentication |
+| `NF_TEAM_ID` | Team scope for multi-team orgs |
+| `AWS_INTEGRATION_ID` | AWS BYOC cloud integration ID |
+| `BYOC_CLUSTER_ID` | Northflank BYOC cluster ID |
+| `TS_CLIENT_ID` / `TS_CLIENT_SECRET` | Tailscale OAuth credentials |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth credentials |
+| `WEBUI_SECRET_KEY` | Open WebUI session secret |
+| `OPENAI_API_KEY` | LiteLLM / OpenAI API key |
+| `PGVECTOR_DB_PASSWORD` | pgvector database password |
+| `DATABASE_URL` | Postgres connection URI |
+
+If `.env` does not exist, tell the user to copy `.env.example` to `.env` and fill in the values — do not ask them to paste secrets into the terminal or chat.
+
 ## Preflight
 
 ```bash
@@ -33,14 +68,19 @@ which northflank                    # CLI installed?
 northflank --version                # current: 0.11.6
 northflank context show             # active context (team, project, service defaults)
 northflank context ls               # list all saved contexts
+
+# Authenticate from .env (never paste the token value directly)
+set -a && source .env && set +a
+northflank login --token "$NF_API_TOKEN"
 northflank list projects -o json    # confirm auth and see available projects
 ```
 
 Login:
 
 ```bash
-northflank login                    # browser OAuth
-northflank login --token <TOKEN>    # API token (non-interactive)
+# Always read token from .env, never inline the value
+set -a && source .env && set +a
+northflank login --token "$NF_API_TOKEN"
 ```
 
 Switch context defaults:
@@ -100,6 +140,7 @@ Load only what you need; one reference is usually enough.
 4. Templates are the preferred way to provision full stacks idempotently — `northflank run template --template <id>` after creating with `-f template.json`.
 5. **Always confirm with the user before executing any destructive action.** Destructive actions include: `delete` (any resource), `reset` (addon/preview), `drain` (cluster node), `abort` (running build/run/restore), and `detach` (volume). State exactly what will be deleted or irreversibly changed and wait for explicit user approval before running the command.
 6. After mutations, verify with a read-back: `northflank get <resource> ... -o json`.
+7. **Never expose secret values in the terminal or in output.** Source all credentials from `.env` using `set -a && source .env && set +a` and reference them as `$VARIABLE_NAME`. Read `.env.example` to discover available variables.
 
 ## Response format
 
