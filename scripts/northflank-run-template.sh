@@ -17,6 +17,8 @@
 #   OPENAI_API_BASE_URL / OPENAI_API_KEY
 #
 #   openwebui-byoc-resources only (after a successful template run):
+#   openwebui-byoc-migrate — WEBUI_SECRET_KEY required; DATABASE_URL optional if unset (resolved from
+#                             Northflank `openwebui` service runtime-environment-details as plain postgres URI)
 #   NF_TEAM_ID                passed to `northflank restart service --teamId` (required if your org has more than
 #                             one team; if exactly one team exists, the script uses it without prompting).
 #   NF_SKIP_SERVICE_RESTART   set to 1 to skip wait + restart (default: restart the openwebui service).
@@ -104,6 +106,42 @@ nf_cli_team_id() {
     return
   fi
   echo ""
+}
+
+# Plain postgres URI for openwebui-byoc-migrate. Northflank runtime-environment-details may return
+# DATABASE_URL as an object { "value": "postgresql://...", ... }; template arguments must be the URI only.
+nf_resolve_database_url_for_migrate() {
+  local d="${DATABASE_URL:-}"
+  if [[ "$d" == postgresql://* || "$d" == postgres://* ]]; then
+    return 0
+  fi
+  if [[ -n "$d" ]]; then
+    local extracted
+    extracted="$(printf '%s' "$d" | jq -r 'try (fromjson | .value) catch empty' 2>/dev/null)"
+    if [[ "$extracted" == postgresql://* || "$extracted" == postgres://* ]]; then
+      DATABASE_URL="$extracted"
+      return 0
+    fi
+  fi
+  if ! command -v northflank >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "notice: DATABASE_URL missing or not a URI — fetching from Northflank service runtime-environment-details…" >&2
+  local team proj svc json
+  team="$(nf_cli_team_id)"
+  proj="${NF_OPENWEBUI_PROJECT_ID:-openwebui}"
+  svc="${NF_OPENWEBUI_SERVICE_ID:-openwebui}"
+  local -a nfargs=(get service runtime-environment-details --noDefaults --project "$proj" --service "$svc" -o json)
+  if [[ -n "$team" ]]; then
+    nfargs+=(--teamId "$team")
+  fi
+  json="$(northflank "${nfargs[@]}" 2>/dev/null)" || return 1
+  DATABASE_URL="$(printf '%s' "$json" | jq -r '.runtimeEnvironment.DATABASE_URL | if type == "object" then .value elif type == "string" then . else empty end')"
+  if [[ "$DATABASE_URL" != postgresql://* && "$DATABASE_URL" != postgres://* ]]; then
+    echo "error: could not resolve a postgres DATABASE_URL (set DATABASE_URL in .env to the addon POSTGRES_URI)." >&2
+    return 1
+  fi
+  return 0
 }
 
 # Fail before restart if the org has multiple teams and NF_TEAM_ID is unset (avoids the CLI "Choose team" prompt).
@@ -197,6 +235,7 @@ case "$TEMPLATE_ID" in
     need WEBUI_SECRET_KEY
     need OPENAI_API_BASE_URL
     need OPENAI_API_KEY
+    need PGVECTOR_DB_PASSWORD
 
     G_ID="${GOOGLE_CLIENT_ID:-}"
     G_SECRET="${GOOGLE_CLIENT_SECRET:-}"
@@ -220,6 +259,8 @@ case "$TEMPLATE_ID" in
       --arg oai_key      "$OPENAI_API_KEY" \
       --arg enable_pw    "$ENABLE_PW" \
       --arg enable_oauth "$ENABLE_OAUTH" \
+      --arg rag_model    "${RAG_EMBEDDING_MODEL:-titan-embed-text-v1}" \
+      --arg pgv_pw       "$PGVECTOR_DB_PASSWORD" \
       '{
         GOOGLE_CLIENT_ID:        $g_id,
         GOOGLE_CLIENT_SECRET:    $g_secret,
@@ -228,13 +269,30 @@ case "$TEMPLATE_ID" in
         OPENAI_API_BASE_URL:     $oai_url,
         OPENAI_API_KEY:          $oai_key,
         ENABLE_PASSWORD_AUTH:    $enable_pw,
-        ENABLE_OAUTH_SIGNUP:     $enable_oauth
+        ENABLE_OAUTH_SIGNUP:     $enable_oauth,
+        RAG_EMBEDDING_MODEL:     $rag_model,
+        PGVECTOR_DB_PASSWORD:    $pgv_pw
+      }')
+    ;;
+
+  openwebui-byoc-migrate)
+    need WEBUI_SECRET_KEY
+    if ! nf_resolve_database_url_for_migrate; then
+      exit 1
+    fi
+    need DATABASE_URL
+    ARGS_JSON=$(jq -n \
+      --arg wk "$WEBUI_SECRET_KEY" \
+      --arg db "$DATABASE_URL" \
+      '{
+        WEBUI_SECRET_KEY: $wk,
+        DATABASE_URL:    $db
       }')
     ;;
 
   *)
     echo "error: unknown template id '${TEMPLATE_ID}'" >&2
-    echo "       known: openwebui-byoc-cluster  openwebui-byoc-project  openwebui-byoc-resources" >&2
+    echo "       known: openwebui-byoc-cluster  openwebui-byoc-project  openwebui-byoc-resources  openwebui-byoc-migrate" >&2
     exit 1
     ;;
 esac
@@ -248,7 +306,7 @@ echo "arguments:" >&2
 # Mask secrets in terminal output
 echo "$BODY" | jq '
   .arguments |= with_entries(
-    if (.key | test("SECRET|KEY|TOKEN|PASSWORD"; "i"))
+    if (.key | test("SECRET|KEY|TOKEN|PASSWORD|DATABASE_URL"; "i"))
     then .value = "***"
     else .
     end
@@ -272,7 +330,7 @@ if [[ "$HTTP_CODE" != 2* ]]; then
   exit 1
 fi
 
-# ---- after openwebui-byoc-resources: wait for run, then restart service -------
+# ---- after template run: wait for success (resources + migrate), then restart ---
 RUN_ID="$(jq -r '.data.id // empty' "$OUT" 2>/dev/null)"
 if [[ "$TEMPLATE_ID" == "openwebui-byoc-resources" && -n "$RUN_ID" && "${NF_SKIP_SERVICE_RESTART:-}" != "1" ]]; then
   echo >&2
@@ -284,17 +342,31 @@ if [[ "$TEMPLATE_ID" == "openwebui-byoc-resources" && -n "$RUN_ID" && "${NF_SKIP
   if ! restart_openwebui_service; then
     exit 1
   fi
+elif [[ "$TEMPLATE_ID" == "openwebui-byoc-migrate" && -n "$RUN_ID" ]]; then
+  echo >&2
+  echo "Waiting for migrate template run to finish…" >&2
+  if ! wait_for_template_run_success "$TEMPLATE_ID" "$RUN_ID"; then
+    exit 1
+  fi
+  if [[ "${NF_SKIP_SERVICE_RESTART:-}" != "1" ]]; then
+    echo >&2
+    echo "Restarting Open WebUI so pods reload after schema upgrade…" >&2
+    if ! restart_openwebui_service; then
+      exit 1
+    fi
+  fi
 fi
 
 # ---- helpful next steps ------------------------------------------------------
 if [[ -n "$RUN_ID" ]]; then
   echo >&2
   echo "Run started: ${RUN_ID}" >&2
-  echo "Monitor this run (the HTTP API requires a Bearer token; a browser GET returns 401):" >&2
-  echo "  northflank get template-run --templateId ${TEMPLATE_ID} --templateRunId ${RUN_ID} -o json" >&2
-  echo "  # or, with NF_API_TOKEN in the environment (e.g. after sourcing .env):" >&2
+  echo "Monitor this run (pure JSON — use curl so jq never sees CLI prompts or tables):" >&2
   echo "  curl -sS -H \"Authorization: Bearer \${NF_API_TOKEN}\" \\" >&2
-  echo "    \"${API_BASE}/v1/templates/${TEMPLATE_ID}/runs/${RUN_ID}\" | jq ." >&2
+  echo "    \"${API_BASE}/v1/templates/${TEMPLATE_ID}/runs/${RUN_ID}\" \\" >&2
+  echo "    | jq '{run: .data.status, workflow: .data.spec.response.status}'" >&2
+  echo "  # CLI (add --teamId \"\$NF_TEAM_ID\" when your org has multiple teams; otherwise the CLI may print a prompt, not JSON):" >&2
+  echo "  northflank get template-run --output json --templateId ${TEMPLATE_ID} --templateRunId ${RUN_ID} | jq ." >&2
   if [[ "$TEMPLATE_ID" == "openwebui-byoc-cluster" ]]; then
     echo >&2
     echo "Once the run is complete, capture the cluster id:" >&2
@@ -316,5 +388,9 @@ if [[ -n "$RUN_ID" ]]; then
     echo "  curl -sS -H 'Authorization: Bearer \$NF_API_TOKEN' \\" >&2
     echo "    ${API_BASE}/v1/templates/${TEMPLATE_ID}/runs/${RUN_ID} \\" >&2
     echo "    | jq '.data.spec.spec.steps[] | select(.ref==\"openwebui\") | .response.data.ports[0].dns'" >&2
+  fi
+  if [[ "$TEMPLATE_ID" == "openwebui-byoc-migrate" ]]; then
+    echo >&2
+    echo "Migrate-only run finished (service restart already attempted unless NF_SKIP_SERVICE_RESTART=1)." >&2
   fi
 fi

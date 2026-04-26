@@ -4,6 +4,7 @@
 #
 # Usage:
 #   ./scripts/northflank-create-template.sh northflank/cluster-template.json
+#   ./scripts/northflank-create-template.sh northflank/openwebui-migrate-template.json
 #   ./scripts/northflank-create-template.sh --update northflank/cluster-template.json
 #
 # Env:
