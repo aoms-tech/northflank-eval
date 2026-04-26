@@ -201,6 +201,52 @@ fi
 
 API_BASE="${NORTHFLANK_API_BASE:-https://api.northflank.com}"
 
+# ---- push local template spec to Northflank before running -------------------
+# Finds the matching JSON file under northflank/ and PATCHes the stored template.
+push_template_spec() {
+  local tid="$1"
+  # Map template IDs to local file names
+  local file
+  case "$tid" in
+    openwebui-byoc-cluster)   file="cluster-template.json" ;;
+    openwebui-byoc-project)   file="openwebui-project-template.json" ;;
+    openwebui-byoc-resources) file="openwebui-resources-template.json" ;;
+    openwebui-byoc-migrate)   file="openwebui-migrate-template.json" ;;
+    *) return 0 ;;  # no local file for this template
+  esac
+  local path="$REPO_ROOT/northflank/$file"
+  if [[ ! -f "$path" ]]; then
+    echo "warning: local template file not found: $path (skipping spec push)" >&2
+    return 0
+  fi
+  echo "Pushing local template spec to Northflank: $path → $tid …" >&2
+  local http_code out team_id
+  team_id="$(nf_cli_team_id)"
+  out="$(mktemp)"
+  # Northflank stores templates under the team; POST to team-scoped URL updates the spec.
+  local upload_url="${API_BASE}/v1/templates/${tid}"
+  if [[ -n "$team_id" ]]; then
+    upload_url="${API_BASE}/v1/teams/${team_id}/templates/${tid}"
+  fi
+  http_code="$(curl -sS -o "$out" -w "%{http_code}" -X POST \
+    "$upload_url" \
+    -H "Authorization: Bearer ${TOKEN}" \
+    -H "Content-Type: application/json" \
+    -d "@${path}")"
+  if [[ "$http_code" == 2* ]]; then
+    local updated_at
+    updated_at="$(jq -r '.data.template.updatedAt // .data.updatedAt // empty' "$out" 2>/dev/null)"
+    echo "Template spec pushed OK (updatedAt: ${updated_at})" >&2
+    rm -f "$out"
+    return 0
+  else
+    echo "error: failed to push template spec (HTTP ${http_code}):" >&2
+    cat "$out" >&2
+    rm -f "$out"
+    return 1
+  fi
+}
+
 # ---- which template? ---------------------------------------------------------
 TEMPLATE_ID="${1:-openwebui-byoc-cluster}"
 
@@ -299,6 +345,9 @@ esac
 
 BODY=$(jq -n --argjson args "$ARGS_JSON" '{"arguments": $args}')
 
+# ---- push local template spec first -----------------------------------------
+push_template_spec "$TEMPLATE_ID"
+
 # ---- fire --------------------------------------------------------------------
 URL="${API_BASE}/v1/templates/${TEMPLATE_ID}/runs"
 echo "POST ${URL}" >&2
@@ -323,7 +372,16 @@ HTTP_CODE="$(
 )"
 
 echo "HTTP ${HTTP_CODE}" >&2
-jq . <"$OUT" 2>/dev/null || cat "$OUT"
+jq '
+  if .data.arguments then
+    .data.arguments |= with_entries(
+      if (.key | test("SECRET|KEY|TOKEN|PASSWORD|DATABASE_URL"; "i"))
+      then .value = "***"
+      else .
+      end
+    )
+  else .
+  end' <"$OUT" 2>/dev/null || cat "$OUT"
 echo >&2
 
 if [[ "$HTTP_CODE" != 2* ]]; then
