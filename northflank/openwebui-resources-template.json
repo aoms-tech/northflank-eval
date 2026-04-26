@@ -1,7 +1,7 @@
 {
   "apiVersion": "v1.2",
   "name": "openwebui-byoc-resources",
-  "description": "Deploys Open WebUI resources into the existing openwebui project. Safe to re-run on config changes.",
+  "description": "HA Open WebUI (2 replicas) on Postgres, Redis, MinIO with pgvector, Tika, bucket bootstrap, and pgvector backup. Migrations on startup. Re-run safe; pin WEBUI_SECRET_KEY in env.",
   "arguments": {
     "GOOGLE_CLIENT_ID": "",
     "GOOGLE_CLIENT_SECRET": "",
@@ -9,6 +9,8 @@
     "WEBUI_SECRET_KEY": "",
     "OPENAI_API_BASE_URL": "",
     "OPENAI_API_KEY": "",
+    "RAG_EMBEDDING_MODEL": "titan-embed-text-v1",
+    "PGVECTOR_DB_PASSWORD": "",
     "ENABLE_PASSWORD_AUTH": "true",
     "ENABLE_OAUTH_SIGNUP": "false"
   },
@@ -25,11 +27,163 @@
       },
       "steps": [
         {
-          "kind": "DeploymentService",
-          "ref": "openwebui",
+          "kind": "Addon",
+          "ref": "openwebui-pg",
           "spec": {
-            "name": "openwebui",
-            "description": "Open WebUI container (ghcr.io/open-webui/open-webui)",
+            "name": "openwebui-pg",
+            "type": "postgresql",
+            "version": "16",
+            "tlsEnabled": true,
+            "billing": {
+              "deploymentPlan": "nf-compute-200",
+              "storage": 10240,
+              "storageClass": "ssd",
+              "replicas": 1
+            },
+            "typeSpecificSettings": {
+              "postgresqlConnectionPoolerEnabled": false
+            },
+            "backupSchedules": [
+              {
+                "scheduling": {
+                  "interval": "daily",
+                  "minute": [15],
+                  "hour": [1]
+                },
+                "backupType": "dump",
+                "compressionType": "gz",
+                "retentionTime": 30
+              },
+              {
+                "scheduling": {
+                  "interval": "weekly",
+                  "minute": [0],
+                  "hour": [2],
+                  "day": [6]
+                },
+                "backupType": "dump",
+                "compressionType": "gz",
+                "retentionTime": 90
+              }
+            ]
+          }
+        },
+        {
+          "kind": "Addon",
+          "ref": "openwebui-redis",
+          "spec": {
+            "name": "openwebui-redis",
+            "type": "redis",
+            "version": "7.2.13",
+            "tlsEnabled": true,
+            "billing": {
+              "deploymentPlan": "nf-compute-200",
+              "storage": 4096,
+              "storageClass": "ssd",
+              "replicas": 1
+            },
+            "backupSchedules": [
+              {
+                "scheduling": {
+                  "interval": "daily",
+                  "minute": [30],
+                  "hour": [4]
+                },
+                "backupType": "snapshot",
+                "retentionTime": 3
+              }
+            ]
+          }
+        },
+        {
+          "kind": "Addon",
+          "ref": "openwebui-minio",
+          "spec": {
+            "name": "openwebui-minio",
+            "type": "minio",
+            "version": "2025.10.15",
+            "tlsEnabled": true,
+            "externalAccessEnabled": true,
+            "billing": {
+              "deploymentPlan": "nf-compute-200",
+              "storage": 10240,
+              "storageClass": "ssd",
+              "replicas": 1
+            },
+            "backupSchedules": [
+              {
+                "scheduling": {
+                  "interval": "daily",
+                  "minute": [45],
+                  "hour": [5]
+                },
+                "backupType": "snapshot",
+                "retentionTime": 14
+              },
+              {
+                "scheduling": {
+                  "interval": "weekly",
+                  "minute": [0],
+                  "hour": [7],
+                  "day": [6]
+                },
+                "backupType": "snapshot",
+                "retentionTime": 90
+              }
+            ]
+          }
+        },
+        {
+          "kind": "Condition",
+          "ref": "openwebui-pg-running",
+          "spec": {
+            "kind": "Addon",
+            "spec": {
+              "data": {
+                "projectId": "openwebui",
+                "addonId": "${refs.openwebui-pg.id}"
+              },
+              "type": "running",
+              "timeoutDuration": 1200
+            }
+          }
+        },
+        {
+          "kind": "Condition",
+          "ref": "openwebui-redis-running",
+          "spec": {
+            "kind": "Addon",
+            "spec": {
+              "data": {
+                "projectId": "openwebui",
+                "addonId": "${refs.openwebui-redis.id}"
+              },
+              "type": "running",
+              "timeoutDuration": 1200
+            }
+          }
+        },
+        {
+          "kind": "Condition",
+          "ref": "openwebui-minio-running",
+          "spec": {
+            "kind": "Addon",
+            "spec": {
+              "data": {
+                "projectId": "openwebui",
+                "addonId": "${refs.openwebui-minio.id}"
+              },
+              "type": "running",
+              "timeoutDuration": 1200
+            }
+          }
+        },
+        {
+          "kind": "DeploymentService",
+          "ref": "openwebui-pgvector",
+          "spec": {
+            "name": "openwebui-pgvector",
+            "description": "Self hosted pgvector for RAG only Northflank PG addon has no pgvector extension",
             "billing": {
               "deploymentPlan": "nf-compute-200"
             },
@@ -39,13 +193,246 @@
                 "configType": "default"
               },
               "external": {
-                "imagePath": "ghcr.io/open-webui/open-webui:main"
+                "imagePath": "pgvector/pgvector:pg16"
               },
               "storage": {
                 "ephemeralStorage": {
-                  "storageSize": 2048
+                  "storageSize": 1024
+                },
+                "shmSize": 64
+              }
+            },
+            "ports": [
+              {
+                "name": "pg",
+                "internalPort": 5432,
+                "public": false,
+                "protocol": "TCP",
+                "domains": [],
+                "security": {
+                  "policies": [],
+                  "credentials": []
+                },
+                "disableNfDomain": false
+              }
+            ],
+            "runtimeEnvironment": {
+              "POSTGRES_DB": "openwebui",
+              "POSTGRES_USER": "openwebui",
+              "POSTGRES_PASSWORD": "${args.PGVECTOR_DB_PASSWORD}"
+            }
+          }
+        },
+        {
+          "kind": "Volume",
+          "ref": "pgvector-data",
+          "spec": {
+            "name": "pgvector-data",
+            "mounts": [
+              {
+                "volumeMountPath": "",
+                "containerMountPath": "/var/lib/postgresql"
+              }
+            ],
+            "spec": {
+              "accessMode": "ReadWriteOnce",
+              "storageSize": 10240,
+              "storageClassName": "ssd"
+            },
+            "attachedObjects": [
+              {
+                "id": "${refs.openwebui-pgvector.id}",
+                "type": "service"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "Condition",
+          "ref": "openwebui-pgvector-running",
+          "spec": {
+            "kind": "Service",
+            "spec": {
+              "data": {
+                "serviceId": "${refs.openwebui-pgvector.id}"
+              },
+              "type": "running",
+              "timeoutDuration": 600
+            }
+          }
+        },
+        {
+          "kind": "DeploymentService",
+          "ref": "tika",
+          "spec": {
+            "name": "tika",
+            "description": "Apache Tika for RAG document extraction (internal)",
+            "billing": {
+              "deploymentPlan": "nf-compute-200"
+            },
+            "deployment": {
+              "instances": 1,
+              "docker": {
+                "configType": "default"
+              },
+              "external": {
+                "imagePath": "apache/tika:3.0.0.0-full"
+              },
+              "storage": {
+                "ephemeralStorage": {
+                  "storageSize": 1024
+                },
+                "shmSize": 64
+              }
+            },
+            "ports": [
+              {
+                "name": "tika",
+                "internalPort": 9998,
+                "public": false,
+                "protocol": "HTTP",
+                "domains": [],
+                "security": {
+                  "policies": [],
+                  "credentials": []
+                },
+                "disableNfDomain": false
+              }
+            ],
+            "runtimeEnvironment": {}
+          }
+        },
+        {
+          "kind": "Condition",
+          "ref": "tika-running",
+          "spec": {
+            "kind": "Service",
+            "spec": {
+              "data": {
+                "serviceId": "${refs.tika.id}"
+              },
+              "type": "running",
+              "timeoutDuration": 600
+            }
+          }
+        },
+        {
+          "kind": "ManualJob",
+          "ref": "minio-bucket-bootstrap",
+          "spec": {
+            "name": "minio-bucket-bootstrap",
+            "description": "Creates openwebui bucket on the MinIO addon idempotent mc mb",
+            "backoffLimit": 1,
+            "billing": {
+              "deploymentPlan": "nf-compute-200"
+            },
+            "deployment": {
+              "docker": {
+                "configType": "customCommand",
+                "customCommand": "sh -lc 'apk add --no-cache curl ca-certificates >/dev/null && curl -fsSL https://dl.min.io/client/mc/release/linux-amd64/archive/mc.RELEASE.2025-04-08T15-39-49Z -o /tmp/mc && chmod +x /tmp/mc && /tmp/mc alias set nf \"$S3_ENDPOINT_URL\" \"$S3_ACCESS_KEY_ID\" \"$S3_SECRET_ACCESS_KEY\" && /tmp/mc mb --ignore-existing nf/openwebui'"
+              },
+              "external": {
+                "imagePath": "alpine:3.20"
+              },
+              "storage": {
+                "ephemeralStorage": {
+                  "storageSize": 1024
+                },
+                "shmSize": 64
+              }
+            },
+            "runtimeEnvironment": {},
+            "settings": {
+              "runOnSourceChange": "never",
+              "activeDeadlineSeconds": 600
+            }
+          }
+        },
+        {
+          "kind": "SecretGroup",
+          "ref": "minio-bootstrap-secrets",
+          "spec": {
+            "name": "minio-bootstrap-secrets",
+            "type": "secret",
+            "secretType": "environment-arguments",
+            "priority": 8,
+            "secrets": {
+              "variables": {},
+              "files": {}
+            },
+            "addonDependencies": [
+              {
+                "addonId": "${refs.openwebui-minio.id}",
+                "keys": [
+                  {
+                    "keyName": "MINIO_ENDPOINT",
+                    "aliases": ["S3_ENDPOINT_URL"]
+                  },
+                  {
+                    "keyName": "ACCESS_KEY",
+                    "aliases": ["S3_ACCESS_KEY_ID"]
+                  },
+                  {
+                    "keyName": "SECRET_KEY",
+                    "aliases": ["S3_SECRET_ACCESS_KEY"]
+                  }
+                ]
+              }
+            ],
+            "restrictions": {
+              "restricted": true,
+              "nfObjects": [
+                {
+                  "id": "${refs.minio-bucket-bootstrap.id}",
+                  "type": "job"
+                }
+              ],
+              "tags": []
+            }
+          }
+        },
+        {
+          "kind": "JobRun",
+          "ref": "minio-bucket-bootstrap-exec",
+          "spec": {
+            "projectId": "openwebui",
+            "jobId": "${refs.minio-bucket-bootstrap.id}"
+          }
+        },
+        {
+          "kind": "DeploymentService",
+          "ref": "openwebui",
+          "spec": {
+            "name": "openwebui",
+            "description": "Open WebUI 2 replicas rolling deploy; migrations at startup (ENABLE_DB_MIGRATIONS)",
+            "billing": {
+              "deploymentPlan": "openwebui-app"
+            },
+            "deployment": {
+              "instances": 2,
+              "docker": {
+                "configType": "default"
+              },
+              "external": {
+                "imagePath": "ghcr.io/open-webui/open-webui:v0.9.2"
+              },
+              "storage": {
+                "ephemeralStorage": {
+                  "storageSize": 4096
                 },
                 "shmSize": 128
+              },
+              "gracePeriodSeconds": 90,
+              "strategy": {
+                "type": "custom",
+                "settings": {
+                  "maxSurge": 1,
+                  "maxUnavailable": 0,
+                  "zonalRedundancy": {
+                    "type": "required",
+                    "minZones": 2
+                  }
+                }
               }
             },
             "ports": [
@@ -62,7 +449,32 @@
                 "disableNfDomain": false
               }
             ],
-            "runtimeEnvironment": {}
+            "healthChecks": [
+              {
+                "protocol": "HTTP",
+                "type": "livenessProbe",
+                "path": "/health",
+                "port": 8080,
+                "initialDelaySeconds": 30,
+                "periodSeconds": 10,
+                "timeoutSeconds": 5,
+                "failureThreshold": 3
+              },
+              {
+                "protocol": "HTTP",
+                "type": "readinessProbe",
+                "path": "/health",
+                "port": 8080,
+                "initialDelaySeconds": 20,
+                "periodSeconds": 10,
+                "timeoutSeconds": 5,
+                "failureThreshold": 3,
+                "successThreshold": 1
+              }
+            ],
+            "runtimeEnvironment": {
+              "UVICORN_WORKERS": "1"
+            }
           }
         },
         {
@@ -88,11 +500,65 @@
                 "GOOGLE_OAUTH_PROMPT": "consent",
                 "CORS_ALLOW_ORIGIN": "https://${refs.openwebui.ports.0.dns}",
                 "OPENAI_API_BASE_URL": "${args.OPENAI_API_BASE_URL}",
-                "OPENAI_API_KEY": "${args.OPENAI_API_KEY}"
+                "OPENAI_API_KEY": "${args.OPENAI_API_KEY}",
+                "DATABASE_POOL_SIZE": "15",
+                "DATABASE_POOL_MAX_OVERFLOW": "20",
+                "ENABLE_DB_MIGRATIONS": "true",
+                "VECTOR_DB": "pgvector",
+                "PGVECTOR_DB_URL": "postgresql://openwebui:${args.PGVECTOR_DB_PASSWORD}@openwebui-pgvector:5432/openwebui",
+                "WEBSOCKET_MANAGER": "redis",
+                "ENABLE_WEBSOCKET_SUPPORT": "true",
+                "WEBSOCKET_REDIS_LOCK_TIMEOUT": "180",
+                "CONTENT_EXTRACTION_ENGINE": "tika",
+                "TIKA_SERVER_URL": "http://tika:9998",
+                "RAG_EMBEDDING_ENGINE": "openai",
+                "RAG_OPENAI_API_BASE_URL": "${args.OPENAI_API_BASE_URL}",
+                "RAG_OPENAI_API_KEY": "${args.OPENAI_API_KEY}",
+                "RAG_EMBEDDING_MODEL": "${args.RAG_EMBEDDING_MODEL}",
+                "STORAGE_PROVIDER": "s3",
+                "S3_BUCKET_NAME": "openwebui",
+                "S3_REGION_NAME": "us-east-1",
+                "S3_ADDRESSING_STYLE": "path"
               },
               "files": {}
             },
-            "addonDependencies": [],
+            "addonDependencies": [
+              {
+                "addonId": "${refs.openwebui-pg.id}",
+                "keys": [
+                  {
+                    "keyName": "POSTGRES_URI",
+                    "aliases": ["DATABASE_URL"]
+                  }
+                ]
+              },
+              {
+                "addonId": "${refs.openwebui-redis.id}",
+                "keys": [
+                  {
+                    "keyName": "REDIS_MASTER_URL",
+                    "aliases": ["REDIS_URL"]
+                  }
+                ]
+              },
+              {
+                "addonId": "${refs.openwebui-minio.id}",
+                "keys": [
+                  {
+                    "keyName": "MINIO_ENDPOINT",
+                    "aliases": ["S3_ENDPOINT_URL"]
+                  },
+                  {
+                    "keyName": "ACCESS_KEY",
+                    "aliases": ["S3_ACCESS_KEY_ID"]
+                  },
+                  {
+                    "keyName": "SECRET_KEY",
+                    "aliases": ["S3_SECRET_ACCESS_KEY"]
+                  }
+                ]
+              }
+            ],
             "restrictions": {
               "restricted": true,
               "nfObjects": [
@@ -106,27 +572,84 @@
           }
         },
         {
-          "kind": "Volume",
-          "ref": "openwebui-data",
+          "kind": "CronJob",
+          "ref": "openwebui-pgvector-dump-cron",
           "spec": {
-            "name": "openwebui-data",
-            "mounts": [
+            "name": "openwebui-pgvector-dump-cron",
+            "description": "Daily pg dump of pgvector DB to MinIO self hosted DB has no managed backups",
+            "jobType": "cron",
+            "backoffLimit": 2,
+            "billing": {
+              "deploymentPlan": "nf-compute-200"
+            },
+            "deployment": {
+              "docker": {
+                "configType": "customCommand",
+                "customCommand": "sh -lc 'apk add --no-cache postgresql16-client aws-cli >/dev/null && TS=$(date -u +%Y-%m-%dT%H%M%S) && pg_dump \"$PGVECTOR_DB_URL\" | gzip | aws --endpoint-url \"$S3_ENDPOINT_URL\" s3 cp - \"s3://openwebui/backups/pgvector/${TS}.sql.gz\"'"
+              },
+              "external": {
+                "imagePath": "alpine:3.20"
+              },
+              "storage": {
+                "ephemeralStorage": {
+                  "storageSize": 2048
+                },
+                "shmSize": 64
+              }
+            },
+            "runtimeEnvironment": {
+              "PGVECTOR_DB_URL": "postgresql://openwebui:${args.PGVECTOR_DB_PASSWORD}@openwebui-pgvector:5432/openwebui",
+              "AWS_DEFAULT_REGION": "us-east-1"
+            },
+            "runOnSourceChange": "never",
+            "activeDeadlineSeconds": 7200,
+            "schedule": "0 3 * * *",
+            "suspended": false,
+            "concurrencyPolicy": "forbid"
+          }
+        },
+        {
+          "kind": "SecretGroup",
+          "ref": "pgvector-dump-secrets",
+          "spec": {
+            "name": "pgvector-dump-secrets",
+            "description": "MinIO S3 credentials for the pgvector backup CronJob (addonDependencies on CronJob specs does not inject creds; SecretGroup is the supported path)",
+            "type": "secret",
+            "secretType": "environment-arguments",
+            "priority": 8,
+            "secrets": {
+              "variables": {},
+              "files": {}
+            },
+            "addonDependencies": [
               {
-                "volumeMountPath": "",
-                "containerMountPath": "/app/backend/data"
+                "addonId": "${refs.openwebui-minio.id}",
+                "keys": [
+                  {
+                    "keyName": "MINIO_ENDPOINT",
+                    "aliases": ["S3_ENDPOINT_URL"]
+                  },
+                  {
+                    "keyName": "ACCESS_KEY",
+                    "aliases": ["AWS_ACCESS_KEY_ID"]
+                  },
+                  {
+                    "keyName": "SECRET_KEY",
+                    "aliases": ["AWS_SECRET_ACCESS_KEY"]
+                  }
+                ]
               }
             ],
-                  "spec": {
-                    "accessMode": "ReadWriteOnce",
-                    "storageSize": 10240,
-                    "storageClassName": "ssd"
-                  },
-            "attachedObjects": [
-              {
-                "id": "${refs.openwebui.id}",
-                "type": "service"
-              }
-            ]
+            "restrictions": {
+              "restricted": true,
+              "nfObjects": [
+                {
+                  "id": "${refs.openwebui-pgvector-dump-cron.id}",
+                  "type": "job"
+                }
+              ],
+              "tags": []
+            }
           }
         },
         {
@@ -138,7 +661,8 @@
               "data": {
                 "serviceId": "${refs.openwebui.id}"
               },
-              "type": "running"
+              "type": "running",
+              "timeoutDuration": 1200
             }
           }
         }
