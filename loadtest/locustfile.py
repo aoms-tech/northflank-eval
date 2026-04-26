@@ -118,22 +118,19 @@ class OpenWebUIUser(HttpUser):
     def _ensure_model(self) -> str:
         if self.chat_model:
             return self.chat_model
-        for path in ("/api/v1/models", "/api/models", "/api/v1/models/"):
-            with self.client.get(path, name="list_models", catch_response=True) as r:
-                if r.status_code != 200:
-                    continue
+        with self.client.get("/api/v1/models", name="list_models", catch_response=True) as r:
+            if r.status_code == 200:
                 try:
                     data = r.json()
+                    models = data.get("data") or []
+                    if isinstance(models, list) and models:
+                        mid = models[0].get("id") or models[0].get("name")
+                        if mid:
+                            self.chat_model = mid
+                            return self.chat_model
                 except json.JSONDecodeError:
-                    continue
-                models = data.get("data") or data.get("models") or []
-                if isinstance(models, list) and models:
-                    mid = models[0].get("id") or models[0].get("name")
-                    if mid:
-                        self.chat_model = mid
-                        return self.chat_model
-                break
-        return "gpt-4o-mini"
+                    pass
+        return "loadtest-haiku"
 
     @task(10)
     def chat_completion(self) -> None:
