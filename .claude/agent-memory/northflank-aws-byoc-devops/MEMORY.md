@@ -1,0 +1,1 @@
+- [OpenWebUI Project Infrastructure](project_openwebui_infra.md) — Northflank team/project/service/addon layout for brickeye openwebui stack on BYOC us-east-1
