@@ -1,0 +1,67 @@
+{
+  "apiVersion": "v1.2",
+  "name": "openwebui-byoc-migrate",
+  "description": "Re-run Alembic migrations only (same image as openwebui-byoc-resources). Use after Open WebUI upgrades or schema changes without re-provisioning addons. Set DATABASE_URL and WEBUI_SECRET_KEY in .env.",
+  "arguments": {
+    "WEBUI_SECRET_KEY": "",
+    "DATABASE_URL": ""
+  },
+  "options": {
+    "autorun": false,
+    "concurrencyPolicy": "queue"
+  },
+  "spec": {
+    "kind": "Workflow",
+    "spec": {
+      "type": "sequential",
+      "context": {
+        "projectId": "openwebui"
+      },
+      "steps": [
+        {
+          "kind": "ManualJob",
+          "ref": "openwebui-migrate",
+          "spec": {
+            "name": "openwebui-migrate",
+            "description": "Alembic upgrade head using DATABASE_URL from template arguments",
+            "backoffLimit": 1,
+            "billing": {
+              "deploymentPlan": "nf-compute-200"
+            },
+            "deployment": {
+              "docker": {
+                "configType": "customCommand",
+                "customCommand": "sh -lc 'cd /app/backend/open_webui && export PYTHONPATH=.:../ && exec alembic upgrade head'"
+              },
+              "external": {
+                "imagePath": "ghcr.io/open-webui/open-webui:v0.9.2"
+              },
+              "storage": {
+                "ephemeralStorage": {
+                  "storageSize": 2048
+                },
+                "shmSize": 64
+              }
+            },
+            "runtimeEnvironment": {
+              "DATABASE_URL": "${args.DATABASE_URL}",
+              "WEBUI_SECRET_KEY": "${args.WEBUI_SECRET_KEY}"
+            },
+            "settings": {
+              "runOnSourceChange": "never",
+              "activeDeadlineSeconds": 1800
+            }
+          }
+        },
+        {
+          "kind": "JobRun",
+          "ref": "openwebui-migrate-exec",
+          "spec": {
+            "projectId": "openwebui",
+            "jobId": "${refs.openwebui-migrate.id}"
+          }
+        }
+      ]
+    }
+  }
+}
