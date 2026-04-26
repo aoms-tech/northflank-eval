@@ -1,11 +1,15 @@
 # Templates, Jobs, Workflows, and Cloud Resources
 
+> **Northflank docs:** [llms.txt](https://northflank.com/docs/llms.txt). [Infrastructure as code / templates](https://northflank.com/docs/v1/application/infrastructure-as-code/infrastructure-as-code.md), [Use the CLI](https://northflank.com/docs/v1/api/use-the-cli.md), [BYOC](https://northflank.com/docs/v1/application/bring-your-own-cloud/use-other-cloud-providers-with-northflank.md). This file matches **northflank CLI 0.11.x**; run `-h` on a subcommand if a flag name differs slightly.
+
 ## Table of Contents
 
 - [Templates](#templates)
 - [Jobs (cron and manual)](#jobs-cron-and-manual)
 - [Workflows](#workflows)
 - [Pipelines and preview environments](#pipelines-and-preview-environments)
+- [AI models (LLM deployments)](#ai-models-llm-deployments)
+- [External addons](#external-addons)
 - [Cloud clusters (BYOC)](#cloud-clusters-byoc)
 - [Load balancers](#load-balancers)
 - [Domains and subdomains](#domains-and-subdomains)
@@ -39,10 +43,10 @@ northflank run template --template <templateId>
 northflank list template-runs --template <templateId> -o json
 
 # Get a template run status
-northflank get template-run --template <templateId> --templateRun <runId> -o json
+northflank get template-run --template <templateId> --templateRunId <runId> -o json
 
 # Abort a running template
-northflank abort template-run --template <templateId> --templateRun <runId>
+northflank abort template-run --template <templateId> --templateRunId <runId>
 
 # Delete a template
 northflank delete template --template <templateId>
@@ -78,7 +82,8 @@ northflank get job runs --project <projectId> --job <jobId> -o json
 northflank get job run --project <projectId> --job <jobId> --run <runId> -o json
 
 # Abort a job run
-northflank abort job run --project <projectId> --job <jobId>
+northflank abort job run \
+  --project <projectId> --job <jobId> --run <runId>
 
 # Update cron schedule
 northflank patch job cron --project <projectId> --job <jobId> \
@@ -109,9 +114,9 @@ northflank get workflow --project <projectId> --workflow <workflowId> -o json
 northflank create workflow --project <projectId> -f workflow.json
 northflank update workflow --project <projectId> --workflow <workflowId> -f workflow.json
 northflank run workflow --project <projectId> --workflow <workflowId>
-northflank list workflow-runs --project <projectId> -o json
-northflank get workflow-run --project <projectId> --workflowRun <runId> -o json
-northflank abort workflow-run --project <projectId> --workflowRun <runId>
+northflank list workflow-runs --project <projectId> --workflow <workflowId> -o json
+northflank get workflow-run --project <projectId> --workflow <workflowId> --run <runId> -o json
+northflank abort workflow-run --project <projectId> --workflow <workflowId> --run <runId>
 northflank delete workflow --project <projectId> --workflow <workflowId>
 ```
 
@@ -119,36 +124,75 @@ northflank delete workflow --project <projectId> --workflow <workflowId>
 
 ## Pipelines and preview environments
 
+Pipelines, release flows, and preview *templates* are documented under [Pipelines](https://northflank.com/docs/v1/api/project/pipelines/list-pipelines.md). Preview *blueprints* are a separate project resource ([Preview blueprints](https://northflank.com/docs/v1/api/project/preview-blueprints/list-preview-blueprints.md)).
+
 ```bash
-# List pipelines
+# Pipelines
 northflank list pipelines --project <projectId> -o json
+northflank get pipeline --project <projectId> --pipeline <pipelineId> -o json
 
-# List preview blueprints
+# Release flow (per pipeline + stage; stage names match your pipeline config)
+northflank get release-flow --project <projectId> --pipeline <pipelineId> --stage <stage>
+northflank list release-flow-runs --project <projectId> --pipeline <pipelineId> --stage <stage> -o json
+northflank run release-flow --project <projectId> --pipeline <pipelineId> --stage <stage> -f args.json
+northflank get release-flow-run --project <projectId> --pipeline <pipelineId> --stage <stage> --run <runId> -o json
+northflank abort release-flow-run --project <projectId> --pipeline <pipelineId> --stage <stage> --run <runId>
+
+# Pipeline preview *template* (not preview blueprint) — e.g. PR previews
+northflank get preview-template --project <projectId> --pipeline <pipelineId> -o json
+northflank list pipeline-template-previews --project <projectId> --pipeline <pipelineId> -o json
+northflank list preview-template-runs --project <projectId> --pipeline <pipelineId> -o json
+
+# Preview *blueprints* (IaC-style previews)
 northflank list preview-blueprints --project <projectId> -o json
-
-# Create a preview blueprint
+northflank get preview-blueprint --project <projectId> --previewBlueprintId <id> -o json
 northflank create preview-blueprint --project <projectId> -f blueprint.json
-
-# Run a preview blueprint
-northflank run preview-blueprint --project <projectId> --previewBlueprint <id>
-
-# List active previews
+northflank run preview-blueprint --project <projectId> --previewBlueprintId <id> -f run-args.json
+northflank list preview-blueprint-runs --project <projectId> --previewBlueprintId <id> -o json
+northflank get preview-blueprint-run \
+  --project <projectId> --previewBlueprintId <id> --run <runId> -o json
 northflank list blueprint-template-previews --project <projectId> -o json
+northflank pause blueprint-template-preview \
+  --project <projectId> --previewBlueprintId <blueprintId> --previewId <previewId>
+northflank resume blueprint-template-preview \
+  --project <projectId> --previewBlueprintId <blueprintId> --previewId <previewId>
+northflank reset blueprint-template-preview \
+  --project <projectId> --previewBlueprintId <blueprintId> --previewId <previewId> -f reset.json
 
-# Pause/resume a preview
-northflank pause blueprint-template-preview --project <projectId> --preview <previewId>
-northflank resume blueprint-template-preview --project <projectId> --preview <previewId>
+# Delete helpers (previews, blueprints) — see `northflank delete -h` for
+# `pipeline-template-preview` vs `preview-blueprint` vs `blueprint-template-preview`
+```
 
-# Reset a preview (destructive — confirm with user)
-northflank reset blueprint-template-preview --project <projectId> --preview <previewId>
+For pipeline-template-driven preview environments, use `delete pipeline-template-preview` (see `northflank delete -h`) when the UI/docs refer to that flow.
 
-# List release flow runs
-northflank list release-flow-runs --project <projectId> -o json
-northflank run release-flow --project <projectId> --releaseFlow <id>
-northflank abort release-flow-run --project <projectId> --releaseFlowRun <runId>
+## AI models (LLM deployments)
+
+API: [list AI models](https://northflank.com/docs/v1/api/project/ai-models/list-ai-models.md) (and sibling pages in the `project/ai-models` API section). For product context, start from the [Application docs index](https://northflank.com/docs/llms.txt).
+
+```bash
+northflank list llm-model-deployments --project <projectId> -o json
+northflank create llm-model-deployment --project <projectId> -f model.json
+northflank get llm-model-deployment --project <projectId> --llmModelDeploymentId <modelId> -o json
+northflank delete llm-model-deployment --project <projectId> --llmModelDeploymentId <modelId>
+```
+
+Updates use the [update AI model](https://northflank.com/docs/v1/api/project/ai-models/update-ai-model.md) HTTP API (this CLI build has create/get/delete for AI models, not `patch`/`put` under `northflank patch` / `put`).
+
+## External addons
+
+[Application: external / managed resources](https://northflank.com/docs/v1/application/databases-and-persistence/create-a-managed-external-addon.md) · API: [list external addons](https://northflank.com/docs/v1/api/project/external-addons/list-external-addons.md).
+
+```bash
+northflank list external-addons --project <projectId> -o json
+northflank get external-addon --project <projectId> --externalAddonId <id> -o json
+northflank create external-addon --project <projectId> -f external-addon.json
+northflank update external-addon --project <projectId> --externalAddonId <id> -f patch.json
+northflank delete external-addon --project <projectId> --externalAddonId <id>
 ```
 
 ## Cloud clusters (BYOC)
+
+[Use other cloud providers with Northflank](https://northflank.com/docs/v1/application/bring-your-own-cloud/use-other-cloud-providers-with-northflank.md) · API: [list clusters](https://northflank.com/docs/v1/api/team/cloud-providers/list-clusters.md).
 
 ```bash
 # List cloud providers
@@ -206,46 +250,46 @@ northflank delete load-balancer --loadBalancer <lbId>
 
 ## Domains and subdomains
 
-```bash
-# List domains
-northflank list domains -o json
+[Application: Domains on Northflank](https://northflank.com/docs/v1/application/domains/domains-on-northflank.md) · API: [list domains](https://northflank.com/docs/v1/api/team/domains/list-domains.md). Most flags below use the **domain name** (e.g. `example.com`) and **subdomain label** (e.g. `api`), not Northflank internal IDs.
 
-# Register a domain
+```bash
+# List and inspect domains
+northflank list domains -o json
+northflank get domain --domain example.com -o json
+
+# Register a new domain
 northflank create domain -i '{"name":"example.com"}'
 
-# Get DNS verification ID
-northflank get dns-id --domain <domainId> -o json
+# Per-account host suffix used in Northflank-generated hostnames (no --domain)
+northflank get dns-id -o json
 
-# Verify a domain
-northflank verify domain --domain <domainId>
+# DNS verification
+northflank verify domain --domain example.com
 
-# Get domain certificate
-northflank get domain-certificate --domain <domainId> -o json
+# TLS / custom certificates
+northflank get domain-certificate --domain example.com -o json
+northflank import domain-certificate --domain example.com -f cert-bundle.json
 
-# Import a certificate
-northflank import domain-certificate --domain <domainId> -f cert.json
+# Add a subdomain (app.example.com) — use -i or -f with payload from API docs
+northflank add domain subdomain --domain example.com -f subdomain.json
 
-# Add a subdomain
-northflank add domain subdomain --domain <domainId> -i '{"subdomain":"api"}'
+# Subdomain details and path-based routing
+northflank get subdomain --domain example.com --subdomain api -o json
+northflank list subdomain path --domain example.com --subdomain api -o json
 
-# List subdomains
-northflank list subdomain path --domain <domainId> -o json
+# Point subdomain at a service port (payload often includes service + port; see API)
+northflank assign subdomain service --domain example.com --subdomain api -f assign.json
+northflank verify subdomain --domain example.com --subdomain api
 
-# Assign subdomain to a service
-northflank assign subdomain service --domain <domainId> --subdomain <subdomainId> --service <serviceId>
+# CDN on a subdomain
+northflank enable subdomain cdn --domain example.com --subdomain api
+northflank disable subdomain cdn --domain example.com --subdomain api
 
-# Verify subdomain
-northflank verify subdomain --domain <domainId> --subdomain <subdomainId>
-
-# Enable/disable CDN
-northflank enable subdomain cdn --domain <domainId> --subdomain <subdomainId>
-northflank disable subdomain cdn --domain <domainId> --subdomain <subdomainId>
-
-# Delete a domain
-northflank delete domain --domain <domainId>
+# Remove a domain (all subdomains go with it)
+northflank delete domain --domain example.com
 ```
 
-**Deleting a domain removes all its subdomains and routing rules. Confirm with user before executing.**
+**Deleting a domain removes its subdomains and routing. Confirm with the user before executing.**
 
 ## Registry credentials and VCS
 
@@ -279,7 +323,10 @@ northflank get project --project <projectId> -o json
 # Create a project
 northflank create project -i '{"name":"my-project","region":"us-east-1"}'
 
-# Update a project
+# Create or full replace
+northflank put project -f project.json
+
+# Update a project (partial)
 northflank patch project --project <projectId> -i '{"description":"updated"}'
 
 # List available regions

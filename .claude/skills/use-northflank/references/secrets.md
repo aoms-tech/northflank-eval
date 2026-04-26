@@ -1,5 +1,7 @@
 # Secrets & Environment Variables Reference
 
+> **Northflank docs:** [llms.txt](https://northflank.com/docs/llms.txt). Application: [Inject secrets](https://northflank.com/docs/v1/application/secure/inject-secrets.md), [Manage secret groups](https://northflank.com/docs/v1/application/secure/manage-secret-groups.md), [Reference global secrets](https://northflank.com/docs/v1/application/secure/reference-global-secrets.md). API: [project secrets](https://northflank.com/docs/v1/api/project/secrets/get-project-secret.md), [update secret addon link](https://northflank.com/docs/v1/api/project/secrets/update-project-secret-addon-link.md).
+
 ## Table of Contents
 
 - [Project secrets (secret groups)](#project-secrets-secret-groups)
@@ -60,21 +62,26 @@ northflank put global-secret --secret <secretId> -f global-secret.json
 northflank delete global-secret --secret <secretId>
 ```
 
-## Secret links
+## Secret links (addon ↔ project secret)
 
-Secret links attach a secret group (project or global) to a service or job, making its variables available at runtime.
+**Secret links** connect a **project secret** to an **addon** (for example, injecting DB credentials from an addon). They are *not* the same as mounting a secret group onto a service — for that, use `update service runtime-environment` / `secretMounts` or the UI.
 
 ```bash
-# Get secret links for a service
+# Get link details (addon + secret)
 northflank get secret-link \
-  --project <projectId> --service <serviceId> -o json
+  --project <projectId> --secret <secretId> --addon <addonId> -o json
 
-# Create a secret link (attach secret group to service)
-# Use the Northflank API directly or the web console for secret link creation;
-# the CLI manages links via the service's runtime-environment update.
+# Create or update a link (payload from API docs / dashboard export)
+northflank update secret-link \
+  --project <projectId> --secret <secretId> --addon <addonId> \
+  -f secret-link.json
+
+# Unlink addon from the project secret
+northflank delete secret-link \
+  --project <projectId> --secret <secretId> --addon <addonId>
 ```
 
-For linking, use `northflank update service runtime-environment` with `secretMounts` in the payload, or manage via the Northflank dashboard.
+To attach a **secret group** to a **service** so env vars or files are available at runtime, use `northflank update service runtime-environment` with the appropriate `secretMounts` (see [get runtime environment](https://northflank.com/docs/v1/api/project/services/get-service-runtime-environment.md) / application docs on inject secrets) or the Northflank UI.
 
 ## Runtime environment on services
 

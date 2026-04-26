@@ -1,14 +1,31 @@
 ---
 name: use-northflank
 description: >
-  Operate Northflank infrastructure via the CLI: list, create, update, delete, scale, restart, and
-  inspect projects, services, addons, secrets, volumes, templates, jobs, and cloud clusters. Use this
-  skill whenever the user mentions Northflank, deployments, services, addons, databases, secrets,
-  port-forwarding, exec, logs, templates, BYOC clusters, or any Northflank resource operations,
-  even if they don't say "Northflank" explicitly but the context is this project.
+  Operate Northflank via the CLI and official docs. Covers projects, services, addons, secrets,
+  volumes, templates, jobs, workflows, pipelines, preview blueprints, sandboxes, AI models, cloud
+  clusters, load balancers, and domains. Use when the user mentions Northflank, deployments,
+  BYOC, port-forward, exec, logs, or any Northflank resource — even without naming the product if
+  the context is this project. For behavior beyond this skill, fetch LLM-friendly markdown from
+  https://northflank.com/docs/llms.txt (see "Official documentation" in the skill body).
 ---
 
 # Use Northflank
+
+## Official documentation
+
+Northflank maintains an **LLM-oriented index** of all documentation pages: [northflank.com/docs/llms.txt](https://northflank.com/docs/llms.txt).
+
+The docs are split into two areas:
+
+- **[Application](https://northflank.com/docs/v1/application)** — concepts, getting started, tutorials, and per-feature guides (build, run, release, databases, networking, domains, BYOC, sandboxes, GPUs, observability, billing, and so on).
+- **[API & CLI](https://northflank.com/docs/v1/api)** — API reference, **CLI**, JavaScript client, and operational topics (forwarding, exec, log tailing, metrics).
+
+**Get any page as markdown** (for accurate, up-to-date details):
+
+- Append **`.md`** to the page URL, for example: `https://northflank.com/docs/v1/api/use-the-cli.md`
+- Or request markdown with a header: `curl -H "Accept: text/markdown" "https://northflank.com/docs/v1/application/getting-started/introduction-to-northflank"`
+
+Start from `llms.txt` to find the right page, then fetch it. Use this for API request/response shapes, CLI flags, and platform behavior that is not covered below or in the local `references/*.md` files.
 
 ## Resource model
 
@@ -17,12 +34,18 @@ Northflank organizes infrastructure in a hierarchy:
 - **Team / Org** — billing and access scope; set via `--teamId` or context.
 - **Project** — a collection of services, addons, secrets, volumes in one environment.
 - **Service** — a deployable unit: `build` (CI only), `deployment` (runs image), or `combined` (CI + CD).
-- **Addon** — a managed database or cache (Postgres, Redis, MongoDB, etc.).
+- **Addon** — a managed database or cache (Postgres, Redis, MongoDB, MinIO, RabbitMQ, etc.).
 - **Secret** — a secret group holding environment variables or files, scoped to a project.
 - **Job** — a cron or manual one-off task.
-- **Template** — a declarative JSON blueprint to provision a full stack idempotently.
+- **Workflow** — project-scoped automation (see API docs: project workflows).
+- **Pipeline** — release flow, preview environments, and related orchestration.
+- **Template** — a declarative JSON blueprint to provision a full stack idempotently (IaC).
 - **Volume** — persistent storage attached to services.
 - **Cloud cluster** — a BYOC (Bring Your Own Cloud) Kubernetes cluster.
+- **AI model** — managed AI/LLM endpoint resources at the project level (see API: project AI models).
+- **Preview blueprint** — template-driven preview environments (plus pipeline-linked previews).
+
+**Related platform concepts** (see Application docs in `llms.txt`): **Sandboxes** (isolated workloads), **external addons**, **domains** and subdomains, **egress IPs**, **gradual rollout** strategies, **GitOps**, **multi-project networking**, **Tailscale**, **GPUs**, **backup destinations**.
 
 Most commands require `--project <projectId>` and `--service <serviceId>` (or `--addon`, `--job`). The CLI has a context system that supplies defaults.
 
@@ -122,7 +145,7 @@ northflank run template --template <templateId>
 
 ## Routing — when to read reference files
 
-Load only what you need; one reference is usually enough.
+Load only what you need; one reference is usually enough. For **authoritative** CLI syntax, API paths, and new features (AI models, preview APIs, org-level APIs), use the [official index](https://northflank.com/docs/llms.txt) and fetch the relevant `.md` page.
 
 | Intent | Reference | Use for |
 | --- | --- | --- |
@@ -130,7 +153,9 @@ Load only what you need; one reference is usually enough.
 | Create or manage addons | [references/addons.md](references/addons.md) | Databases, caches, backup schedules, credentials, restore |
 | Secrets and environment vars | [references/secrets.md](references/secrets.md) | Project secrets, global secrets, secret links, runtime env |
 | Operational tasks | [references/operations.md](references/operations.md) | Logs, port-forward, exec, scale, restart, pause/resume, volumes, SSH |
-| Templates, jobs, cloud clusters | [references/resources.md](references/resources.md) | Templates, jobs (cron/manual), workflows, BYOC clusters, load balancers |
+| Templates, jobs, BYOC, domains, workflows, pipelines | [references/resources.md](references/resources.md) | Templates, jobs, workflows, pipelines, preview blueprints, clusters, LBs, domains |
+| API / CLI / HTTP / JS client | [Use the API](https://northflank.com/docs/v1/api/use-the-api.md), [Use the CLI](https://northflank.com/docs/v1/api/use-the-cli.md), [Introduction](https://northflank.com/docs/v1/api/introduction.md) | Endpoints, auth, idempotency, client usage |
+| UI concepts and how features work | [Application docs index](https://northflank.com/docs/llms.txt) (Application section) | Tutorials, BYOC, sandboxes, databases, networking, security, billing |
 
 ## Execution rules
 
@@ -141,6 +166,7 @@ Load only what you need; one reference is usually enough.
 5. **Always confirm with the user before executing any destructive action.** Destructive actions include: `delete` (any resource), `reset` (addon/preview), `drain` (cluster node), `abort` (running build/run/restore), and `detach` (volume). State exactly what will be deleted or irreversibly changed and wait for explicit user approval before running the command.
 6. After mutations, verify with a read-back: `northflank get <resource> ... -o json`.
 7. **Never expose secret values in the terminal or in output.** Source all credentials from `.env` using `set -a && source .env && set +a` and reference them as `$VARIABLE_NAME`. Read `.env.example` to discover available variables.
+8. When local references are incomplete or ambiguous, **fetch the official markdown** for that topic from [llms.txt](https://northflank.com/docs/llms.txt) (append `.md` to the doc URL or use `Accept: text/markdown`) before inventing payloads or flags.
 
 ## Response format
 

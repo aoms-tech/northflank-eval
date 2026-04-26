@@ -1,5 +1,7 @@
 # Operations Reference
 
+> **Northflank docs:** [llms.txt](https://northflank.com/docs/llms.txt). API topics: [Forwarding](https://northflank.com/docs/v1/api/forwarding.md), [Execute command](https://northflank.com/docs/v1/api/execute-command.md), [Log tailing](https://northflank.com/docs/v1/api/log-tailing.md), [Copy files](https://northflank.com/docs/v1/api/copy-files.md), [Retrieve metrics](https://northflank.com/docs/v1/api/retrieve-metrics.md). Application: [View logs](https://northflank.com/docs/v1/application/observe/view-logs.md), [Access running containers locally](https://northflank.com/docs/v1/application/run/access-running-containers-locally.md).
+
 ## Table of Contents
 
 - [Logs](#logs)
@@ -218,25 +220,23 @@ northflank delete volume --project <projectId> --volume <volumeId>
 
 **Delete volume permanently destroys all stored data. Confirm with user before executing.**
 
-## Gradual rollouts
+## Gradual rollouts (team / account)
+
+Gradual rollout strategies are **account-level** (not project-scoped). They require the **Account > GradualRollouts** API permissions. Use `-i` / `-f` with the payload shape from the API docs.
 
 ```bash
-# Create a gradual rollout strategy for a service
-northflank create gradual-rollout-strategy \
-  --project <projectId> \
-  -i '{"name":"canary","serviceId":"<serviceId>","trafficSplit":10}'
+# Create a strategy
+northflank create gradual-rollout-strategy -f gradual-rollout.json
 
-# Get current rollout strategy
-northflank get gradual-rollout-strategy \  # use via patch/put
-  --project <projectId>
-
-# Patch rollout strategy
+# Update a strategy (see `northflank patch gradual-rollout-strategy -h` for the exact id flag on your CLI)
 northflank patch gradual-rollout-strategy \
-  --project <projectId> \
-  -i '{"trafficSplit":50}'
+  --gradualRolloutStrategyId <strategyId> \
+  -f patch.json
 
-# Delete rollout strategy (complete rollout)
-northflank delete gradual-rollout-strategy --project <projectId>
+# Delete (completes rollout / removes the strategy)
+northflank delete gradual-rollout-strategy --gradualRolloutStrategyId <strategyId>
 ```
 
-**Deleting a rollout strategy immediately shifts all traffic. Confirm with user before executing.**
+See [create gradual rollout strategy](https://northflank.com/docs/v1/api/team/rollout-strategies/create-gradual-rollout-strategy.md) and the Application guide [Continuous integration and delivery](https://northflank.com/docs/v1/application/release/continuous-integration-and-delivery-on-northflank.md) for when to use rollouts on services.
+
+**Deleting or changing a rollout strategy affects live traffic. Confirm with the user before executing.**

@@ -1,5 +1,7 @@
 # Addons Reference
 
+> **Northflank docs:** [llms.txt](https://northflank.com/docs/llms.txt). Application: [Deploy a database](https://northflank.com/docs/v1/application/databases-and-persistence/deploy-a-database.md), [Backup, restore, import](https://northflank.com/docs/v1/application/databases-and-persistence/backup-restore-and-import-data.md). API: [project addons](https://northflank.com/docs/v1/api/project/addons/get-addon.md) (see related endpoints in the docs sidebar).
+
 ## Table of Contents
 
 - [Create an addon](#create-an-addon)
@@ -33,7 +35,7 @@ Key JSON fields:
 }
 ```
 
-Common `type` values: `postgresql`, `redis`, `mongodb`, `mysql`, `mariadb`, `rabbitmq`, `kafka`.
+Common `type` values: `postgresql`, `redis`, `mongodb`, `mysql`, `mariadb`, `rabbitmq`, `kafka`, `minio` (use `northflank get addon types` for the current catalog).
 
 ## List and inspect
 
@@ -94,6 +96,9 @@ northflank get addon backups --project <projectId> --addon <addonId> -o json
 # Get a specific backup
 northflank get addon backup --project <projectId> --addon <addonId> --backup <backupId> -o json
 
+# Temporary download link for a backup artifact
+northflank get addon backup download --project <projectId> --addon <addonId> --backup <backupId> -o json
+
 # Create a backup schedule
 northflank create addon backup-schedule \
   --project <projectId> --addon <addonId> \
@@ -118,6 +123,9 @@ northflank import addon backup \
 
 # List restores
 northflank get addon restores --project <projectId> --addon <addonId> -o json
+
+# List restores for a specific backup
+northflank get addon backup restores --project <projectId> --addon <addonId> --backup <backupId> -o json
 
 # Abort a running backup or restore
 northflank abort addon backup --project <projectId> --addon <addonId>

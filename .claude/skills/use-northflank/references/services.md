@@ -1,5 +1,7 @@
 # Services Reference
 
+> **Northflank docs:** Full index in [llms.txt](https://northflank.com/docs/llms.txt). Conceptual: [Run containers and micro-services](https://northflank.com/docs/v1/application/run/run-containers-and-micro-services.md), [Build your code](https://northflank.com/docs/v1/application/build/build-your-code-on-northflank.md). API reference: [project services](https://northflank.com/docs/v1/api/project/services/get-service.md) (see sidebar for create/patch/put). Fetch any page as `.md` or with `Accept: text/markdown`.
+
 ## Table of Contents
 
 - [Service types](#service-types)
@@ -18,7 +20,7 @@
 | `deployment` | `create service deployment` | CD only — runs a pre-built image |
 | `combined` | `create service combined` | CI + CD — builds and runs in one service |
 
-All three accept `-f <json-file>` or `-i '<json>'`. Consult the Northflank API docs for full payload schemas.
+All three accept `-f <json-file>` or `-i '<json>'`. Use the API docs for full payload schemas (e.g. [create combined service](https://northflank.com/docs/v1/api/project/services/create-combined-service.md)).
 
 ## Create a service
 
@@ -72,11 +74,14 @@ northflank get service builds --project <projectId> --service <serviceId> -o jso
 northflank get service branches --project <projectId> --service <serviceId> -o json
 northflank get service runtime-environment --project <projectId> --service <serviceId> -o json
 northflank get service build-arguments --project <projectId> --service <serviceId> -o json
+northflank get service pull-requests --project <projectId> --service <serviceId> -o json
 ```
 
 ## Update service configuration
 
-`update` performs partial updates (PATCH semantics); prefer it over `patch` for targeted changes.
+`northflank update service <facet>` changes one slice of config (ports, health checks, runtime env, build source, etc.) — use for the supported subcommands below.
+
+`northflank patch service <build|combined|deployment>` maps to the **Patch service** API (partial update of the whole service object). `northflank put service <type>` maps to **Put** (create or replace the full service definition).
 
 ```bash
 # Update deployment image / scaling
@@ -115,25 +120,18 @@ northflank update service build-options \
   -f build-options.json
 ```
 
-## Patch (full replace) a service
+## Patch vs put a service
 
-`patch service <type>` fully replaces the service spec (PUT semantics). Use when you want to
-declaratively set the entire config from a file.
+- **`patch service <type>`** — **partial** update of the service (API `PATCH`). Merge/replace fields in the request body; keeps unspecified fields.
+- **`put service <type>`** — **create or full replace** (API `PUT`). Use a complete spec file or when creating via CLI with `-f` / `-i` without a prior service.
 
 ```bash
 northflank patch service combined \
   --project <projectId> --service <serviceId> \
-  -f full-service-spec.json
+  -f partial-update.json
 
-northflank patch service deployment \
-  --project <projectId> --service <serviceId> \
-  -f deployment-spec.json
-```
-
-Alternatively use `put service` for the same effect:
-
-```bash
-northflank put service combined --project <projectId> --service <serviceId> -f spec.json
+northflank put service combined --project <projectId> -f full-service-spec.json
+northflank put service deployment --project <projectId> -f deployment-spec.json
 ```
 
 ## Start / abort builds
@@ -143,9 +141,9 @@ northflank put service combined --project <projectId> --service <serviceId> -f s
 northflank start service build \
   --project <projectId> --service <serviceId>
 
-# Abort a running build
+# Abort a specific build (get build id from `northflank get service builds` or the dashboard)
 northflank abort service build \
-  --project <projectId> --service <serviceId>
+  --project <projectId> --service <serviceId> --build <buildId>
 
 # Get build logs
 northflank get service build-logs \
