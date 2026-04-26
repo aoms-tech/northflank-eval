@@ -6,7 +6,7 @@
     "PGVECTOR_DB_PASSWORD": "openwebui_preview"
   },
   "options": {
-    "autorun": true,
+    "autorun": false,
     "concurrencyPolicy": "queue"
   },
   "triggers": [
