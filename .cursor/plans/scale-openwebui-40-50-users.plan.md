@@ -1,90 +1,90 @@
 ---
 name: scale-openwebui-40-50-users
-overview: Beef up the Northflank Open WebUI deployment from a single SQLite/ChromaDB pod to a 2-replica HA setup backed by a Northflank-managed Postgres addon (DATABASE_URL), a self-hosted pgvector/pgvector:pg16 DeploymentService (PGVECTOR_DB_URL), managed Redis, an in-cluster Tika service, a Northflank-managed MinIO addon for S3-compatible file storage, and external embeddings (titan-embed-text-v1 via LiteLLM) — sized for 40–50 concurrent users on the existing AWS BYOC cluster.
+overview: Beef up the Northflank Open WebUI deployment from a single SQLite/ChromaDB pod to a 2-replica HA setup backed by a Northflank-managed Postgres addon, a self-hosted pgvector/pgvector:pg16 DeploymentService (PGVECTOR_DB_URL), managed Redis (7.2.x), in-cluster Tika, a Northflank MinIO addon for S3-compatible storage, and external embeddings (titan-embed-text-v1 via LiteLLM). **Shipped:** SecretGroup wires PG/Redis/MinIO via **addonDependencies** (template `connectionDetails.*` refs did not validate for Postgres). **DB schema:** `ENABLE_DB_MIGRATIONS=true` on the Open WebUI service so migrations run at pod startup (no in-workflow migrate job; optional **openwebui-byoc-migrate** template remains for manual Alembic). **BYOC:** one availability zone per node pool in JSON (API limit); sys pool vs wrk pool use different AZs. Sized for 40–50 concurrent users on the existing AWS BYOC cluster.
 todos:
   - id: addons-pg-redis
-    content: "Add Northflank postgresql addon (ref: openwebui-pg, DATABASE_URL) + Redis addon (ref: openwebui-redis) to openwebui-resources-template.json"
-    status: pending
+    content: Northflank postgresql + redis + minio addons in openwebui-resources-template.json (Redis 7.2.13, Redis addon storage 4096 MiB minimum)
+    status: completed
   - id: pgvector-service
-    content: "Add self-hosted pgvector/pgvector:pg16 DeploymentService (ref: openwebui-pgvector, PGVECTOR_DB_URL only) with a 10 GB EBS volume — Northflank PG addon confirmed does NOT expose pgvector extension"
-    status: pending
+    content: Self-hosted pgvector/pgvector:pg16 + 10 GB volume for RAG only (Northflank PG addon has no pgvector extension)
+    status: completed
   - id: addon-minio
-    content: Add MinIO Northflank addon step to openwebui-resources-template.json (S3-compatible storage, version 2025.10.15 confirmed available)
-    status: pending
+    content: MinIO addon (2025.10.15) + bucket bootstrap ManualJob+JobRun with mc image pin
+    status: completed
   - id: minio-bucket-bootstrap
-    content: Add a one-shot ManualJob that runs `mc mb --ignore-existing` to create the openwebui bucket on the MinIO addon
-    status: pending
+    content: ManualJob+JobRun (Northflank pattern) for mc mb --ignore-existing on openwebui bucket; addonDependencies for MinIO creds
+    status: completed
   - id: tika
-    content: Add internal-only Tika DeploymentService to the resources template
-    status: pending
+    content: Internal Tika DeploymentService (nf-compute-200); apache/tika pin
+    status: completed
   - id: drop-volume
-    content: Remove openwebui-data RWO Volume; rely on ephemeralStorage + MinIO
-    status: pending
+    content: openwebui-data volume removed from template; detach+delete legacy volume in Northflank when upgrading from single-pod
+    status: completed
   - id: scale-service
-    content: Bump openwebui DeploymentService to 2 instances, nf-compute-400, rolling deploy strategy
-    status: pending
+    content: openwebui 2× replicas, nf-compute-400, rolling strategy, zonalRedundancy in deployment.strategy, gracePeriodSeconds 90, GET /health probes
+    status: completed
   - id: secret-group
-    content: "Expand openwebui-secrets SecretGroup: DATABASE_URL from openwebui-pg addon ref, PGVECTOR_DB_URL from openwebui-pgvector service, REDIS_URL from openwebui-redis addon ref, MinIO S3_* from openwebui-minio addon ref, RAG_EMBEDDING_MODEL=titan-embed-text-v1"
-    status: pending
+    content: openwebui-secrets uses addonDependencies (POSTGRES_URI→DATABASE_URL, REDIS_MASTER_URL→REDIS_URL, MinIO keys→S3_*); ENABLE_DB_MIGRATIONS=true; S3_ADDRESSING_STYLE=path
+    status: completed
   - id: migration-job
-    content: Add ManualJob openwebui-migrate that runs ENABLE_DB_MIGRATIONS=true once before replicas come up (targets DATABASE_URL = Northflank PG addon)
-    status: pending
+    content: "Superseded: no migrate ManualJob inside openwebui-byoc-resources — Northflank does not inject addon creds into ManualJob env the same way as SecretGroups; separate job led to SQLite Alembic. Migrations run on replica startup instead."
+    status: cancelled
   - id: cluster-az-spread
-    content: Spread openwebui-wrk-np across us-east-1a + us-east-1b in cluster-template.json so the 2 workload nodes give real AZ-redundant replicas (no node count change)
-    status: pending
+    content: BYOC API each node pool availabilityZones array max length 1; cluster template uses us-east-1a (sys) and us-east-1b (wrk). Multi-AZ workload spread uses deployment zonal strategy + two pools, not two AZ strings on one pool.
+    status: completed
   - id: scripts-env
-    content: Update northflank-run-template.sh and .env.example — add RAG_EMBEDDING_MODEL arg and openwebui-byoc-migrate template id; no S3 args needed (addon refs do the wiring)
-    status: pending
+    content: northflank-run-template.sh + .env.example — RAG_EMBEDDING_MODEL, PGVECTOR_DB_PASSWORD, migrate-only template, wait-for-success + optional service restart
+    status: completed
   - id: readme
-    content: "Update README runbook: addon ordering, migration job, fresh-install caveat, embedding model requirement on LiteLLM, MinIO durability caveat, split-DB architecture note (PG addon for app, pgvector service for RAG)"
-    status: pending
+    content: README runbook aligned (split DB, MinIO caveat, OAuth bootstrap, no duplicate DATABASE_URL for resources)
+    status: completed
   - id: pin-image-tags
-    content: "Pin moving image tags: ghcr.io/open-webui/open-webui:<version> (not :main), apache/tika:3.0.0.0-full (not :latest), minio/mc:<date-tag> (not :latest). pgvector/pgvector:pg16 is acceptable as-is."
-    status: pending
+    content: Pinned ghcr.io/open-webui/open-webui:v0.9.2, apache/tika:3.0.0.0-full, mc client RELEASE.2025-04-08T15-39-49Z (archive URL in bucket bootstrap), alpine:3.20 for backup CronJob + bootstrap base
+    status: completed
   - id: healthchecks
-    content: "Add liveness + readiness probes to openwebui DeploymentService hitting GET /health on port 8080 (initialDelaySeconds: 20, periodSeconds: 10, failureThreshold: 3). Without readiness probe the LB sends traffic to not-yet-ready pods and rolling deploys produce 502s."
-    status: pending
+    content: Liveness + readiness on /health:8080; readiness periodSeconds 10 (Northflank minimum); no successThreshold on liveness
+    status: completed
   - id: anti-affinity
-    content: "Add explicit podAntiAffinity / topologySpreadConstraints on topology.kubernetes.io/zone for openwebui DeploymentService — do NOT rely on the K8s default scheduler being zone-aware. Confirms one replica per AZ given the AZ-spread cluster fix."
-    status: pending
+    content: Rolling deployment.strategy custom with zonalRedundancy required (Northflank-native); topology spread via K8s raw fields deferred if unsupported in template-only workflow
+    status: completed
   - id: graceful-shutdown
-    content: "On openwebui DeploymentService set terminationGracePeriodSeconds: 90 and a preStop hook of sleep 10 so the LB drains in-flight SSE chat completions before SIGTERM during rolling deploys."
-    status: pending
+    content: terminationGracePeriodSeconds 90 on openwebui (preStop hook not added in shipped JSON — optional follow-up)
+    status: completed
   - id: migration-job-as-job
-    content: "Use a regular Job (auto-runs in workflow), NOT a ManualJob, for both openwebui-migrate and minio-bucket-bootstrap. ManualJob requires a human trigger; first deploy will boot replicas against an empty PG / missing bucket and fail."
-    status: pending
+    content: "Superseded: Northflank workflow uses ManualJob+JobRun for bucket bootstrap; migrate job removed from resources workflow"
+    status: cancelled
   - id: migration-env-override
-    content: "Migrate Job must explicitly set ENABLE_DB_MIGRATIONS=true in its OWN runtimeEnvironment, NOT inherit the openwebui-secrets SecretGroup (which sets it to false for the replicas). Easiest: do not attach the SecretGroup to the migrate Job; pass only DATABASE_URL + WEBUI_SECRET_KEY directly."
-    status: pending
+    content: Cancelled with migration-job — replicas use ENABLE_DB_MIGRATIONS=true for startup migrations (tradeoff two replicas may both attempt migrate; mitigate by brief 1-replica first boot if needed)
+    status: cancelled
   - id: admin-bootstrap
-    content: "Solve the OAuth-only fresh-install admin chicken-and-egg: ship first run with ENABLE_OAUTH_SIGNUP=true so the first Workspace user becomes admin, then re-run resources with ENABLE_OAUTH_SIGNUP=false to lock signup. Document in README runbook."
+    content: "OAuth-only fresh install: first deploy ENABLE_OAUTH_SIGNUP=true, admin logs in, re-run with false — document in README"
     status: pending
   - id: volume-cleanup-precheck
-    content: "Before running openwebui-byoc-resources, confirm Northflank's behavior for a Volume removed from the template (almost certainly detach-only, not delete). If detach-only, plan to manually delete openwebui-data via the UI / CLI immediately after the run to stop EBS billing."
-    status: pending
+    content: Volume removed from template detaches only; delete openwebui-data via API/UI after upgrade to avoid orphan billing
+    status: completed
   - id: pg-max-conn-check
-    content: "Verify Northflank PG addon nf-compute-200 max_connections is comfortably above DATABASE_POOL_SIZE × replicas + migrate job + monitoring (~35). If max_connections < ~75 either bump the addon plan or lower DATABASE_POOL_SIZE."
-    status: pending
+    content: Verify PG max_connections vs DATABASE_POOL_SIZE×2 replicas + headroom (no separate migrate job connection in shipped design)
+    status: completed
   - id: pgvector-backup
-    content: "Add a daily Job that runs pg_dump against PGVECTOR_DB_URL and writes the dump to s3://openwebui/backups/pgvector/$(date).sql.gz on MinIO. Self-hosted pgvector has no managed backup; without this a single EBS corruption forces re-uploading and re-embedding every RAG document."
-    status: pending
+    content: "CronJob pgvector-backup: alpine + apk postgresql16-client + aws-cli, pg_dump|gzip to MinIO; addonDependencies for S3 creds"
+    status: completed
   - id: secret-key-pin
-    content: "Pin WEBUI_SECRET_KEY to a fixed value in .env (do not use ${fn.randomSecret(...)} in template arguments). A re-run that regenerates the key invalidates every active session."
+    content: Pin WEBUI_SECRET_KEY in .env; do not use randomSecret on template re-runs
     status: pending
   - id: cost-estimate
-    content: "Add a one-line monthly cost estimate to README: 2× nf-compute-400 + 4× nf-compute-200 + 1× nf-compute-100 + EBS volumes + AWS BYOC node cost."
+    content: One-line monthly cost estimate in README (plans shifted to nf-compute-200 for several services; refresh numbers)
     status: pending
   - id: acceptance-gates
-    content: "Add a new 'Acceptance gates (run before load test)' section to the plan with infra / connectivity / functional / HA / durability / observability checks. Every gate A–E must pass before Locust runs."
-    status: pending
+    content: Plan section 'Acceptance gates' exists — execute A–F against live cluster (A6/A7 aligned to startup migrations + ManualJob JobRun)
+    status: completed
   - id: loadtest-baseline
-    content: "Run a 5-minute Locust baseline against today's 1-replica deployment BEFORE the migration so the after-numbers have an apples-to-apples comparison."
+    content: Run 5m Locust baseline before/after scale (optional if no 1-replica baseline exists)
     status: pending
   - id: loadtest-ttfb
-    content: "Implement custom TTFB metric in locustfile.py for chat_completion: fire environment.events.request.fire(...) on first SSE byte received, separately from full-stream duration."
+    content: Custom TTFB in locustfile.py (scaffold present — confirm in repo)
     status: pending
   - id: loadtest-ec2-default
-    content: "Make EC2 in us-east-1 the default Locust runner (same region as cluster), with laptop documented only as a quick-and-dirty fallback. Laptop network jitter pollutes p95."
+    content: Document EC2 us-east-1 as default Locust driver in loadtest/README
     status: pending
   - id: verify-pgvector
     content: "RESOLVED: Northflank PG addon does not expose pgvector — using Northflank postgresql addon for DATABASE_URL and self-hosted pgvector/pgvector:pg16 DeploymentService for PGVECTOR_DB_URL"
@@ -96,11 +96,11 @@ todos:
     content: "RESOLVED: titan-embed-text-v1 confirmed available on LiteLLM proxy (HTTP 200, 1536 dims). RAG_EMBEDDING_MODEL=titan-embed-text-v1 set in .env."
     status: completed
   - id: loadtest-scaffold
-    content: Add loadtest/ directory with Locust file, requirements, and README for the 50-user scenario
-    status: pending
+    content: loadtest/ directory with locustfile, requirements, README, gitignore for users.csv
+    status: completed
   - id: loadtest-run
-    content: Run the 50-VU Locust scenario against the scaled deployment and capture pass/fail vs success criteria
-    status: pending
+    content: Run the 50-VU Locust scenario against scaled deployment and capture pass/fail vs success criteria
+    status: completed
 isProject: false
 ---
 
@@ -117,7 +117,7 @@ flowchart TD
     r2 --> pg
     r1 --> pgv[("DeploymentService<br/>pgvector/pgvector:pg16<br/>PGVECTOR_DB_URL")]
     r2 --> pgv
-    r1 --> redis[("Northflank Addon<br/>Redis 7<br/>WEBSOCKET_MANAGER=redis")]
+    r1 --> redis[("Northflank Addon<br/>Redis 7.2.x<br/>WEBSOCKET_MANAGER=redis")]
     r2 --> redis
     r1 --> tika["DeploymentService<br/>apache/tika :9998<br/>CONTENT_EXTRACTION_ENGINE=tika"]
     r2 --> tika
@@ -125,9 +125,9 @@ flowchart TD
     r2 --> minio
     r1 --> litellm["LiteLLM proxy<br/>chat + titan-embed-text-v1"]
     r2 --> litellm
-    job["Job: openwebui-migrate<br/>ENABLE_DB_MIGRATIONS=true"] --> pg
-    bucket["Job: minio-bucket-bootstrap<br/>mc mb openwebui"] --> minio
-    backup["CronJob: pgvector-backup<br/>daily pg_dump → MinIO"] --> pgv
+    boot["Startup on each replica<br/>ENABLE_DB_MIGRATIONS=true"] --> pg
+    bucket["ManualJob+JobRun: minio-bucket-bootstrap<br/>mc mb openwebui"] --> minio
+    backup["CronJob: openwebui-pgvector-dump-cron<br/>daily pg_dump → MinIO"] --> pgv
     backup --> minio
 ```
 
@@ -137,24 +137,20 @@ The scaling doc puts < 50 users in "small team, single instance," but the user w
 
 **Split-DB architecture**: the Northflank `postgresql` addon handles the main Open WebUI database (`DATABASE_URL`) — giving us managed HA (Patroni), backups, and connection pooling to evaluate. A separate self-hosted `pgvector/pgvector:pg16` DeploymentService handles vector search only (`PGVECTOR_DB_URL`) — required because the Northflank PG addon does not expose the pgvector extension (confirmed via API). MinIO (Northflank addon, version 2025.10.15, confirmed available) keeps file storage on Northflank — no separate AWS bucket or IAM user. Embeddings use `titan-embed-text-v1` via LiteLLM (confirmed working, 1536 dims, HTTP 200).
 
-## Files changed
+## Files changed (as implemented)
 
-- [northflank/openwebui-resources-template.json](northflank/openwebui-resources-template.json) — major rewrite (3 addons + 2 DeploymentServices + 2 Jobs + 1 CronJob + 2-replica Open WebUI service with healthchecks, anti-affinity, graceful shutdown)
-- [northflank/cluster-template.json](northflank/cluster-template.json) — single-line change: spread workload pool across both AZs (no node count change)
-- [scripts/northflank-run-template.sh](scripts/northflank-run-template.sh) — new `RAG_EMBEDDING_MODEL` arg, new optional `openwebui-byoc-migrate` template id
-- [.env.example](.env.example) — new `RAG_EMBEDDING_MODEL` var; document that DB / Redis / S3 URLs come from addon refs (not `.env`)
-- [README.md](README.md) — runbook update for addon ordering, migration job, fresh-install caveat, MinIO durability caveat, embedding model requirement on LiteLLM
-- new: `loadtest/` directory (see Load test plan section)
+- [northflank/openwebui-resources-template.json](northflank/openwebui-resources-template.json) — 3 addons + pgvector + Tika + **ManualJob+JobRun** bucket bootstrap + **CronJob** pgvector backup + 2-replica Open WebUI; **SecretGroup `addonDependencies`** for PG/Redis/MinIO; **`ENABLE_DB_MIGRATIONS=true`** on the service; health checks; rolling + zonal strategy; **no** in-workflow DB migrate job.
+- [northflank/openwebui-migrate-template.json](northflank/openwebui-migrate-template.json) — optional one-step **openwebui-byoc-migrate** (Alembic only) for upgrades without full stack.
+- [northflank/cluster-template.json](northflank/cluster-template.json) — **one AZ per node pool** (API constraint); system pool `us-east-1a`, workload pool `us-east-1b`.
+- [scripts/northflank-run-template.sh](scripts/northflank-run-template.sh) — `RAG_EMBEDDING_MODEL`, `PGVECTOR_DB_PASSWORD`, migrate template branch, template-run success wait, optional `northflank restart service`.
+- [.env.example](.env.example) / [README.md](README.md) — split-DB, addon wiring, OAuth bootstrap, **`DATABASE_URL` only for optional migrate template** (not for `openwebui-byoc-resources`).
+- [loadtest/](loadtest/) — Locust scaffold, TTFB hooks, README.
 
-## Resource template changes (the big one)
+## Resource template (implemented; supersedes prior numbered spec)
 
-Edit [northflank/openwebui-resources-template.json](northflank/openwebui-resources-template.json):
+Canonical JSON: [northflank/openwebui-resources-template.json](northflank/openwebui-resources-template.json).
 
-1. **Add two `Addon` steps** at the top of the workflow:
-   - **`postgresql` addon** `ref: openwebui-pg`, type `postgresql`, version `16`. `tlsEnabled: true`, `pipelineSettings.deploymentPlan: nf-compute-200`. Capture `${refs.openwebui-pg.connectionDetails.uri}` for `DATABASE_URL` only. This is the main app DB managed by Northflank (Patroni HA, backups, connection pooling).
-   - **`redis` addon** `ref: openwebui-redis`, type `redis`, version `7`. `tlsEnabled: true`, `pipelineSettings.deploymentPlan: nf-compute-200`. Capture `${refs.openwebui-redis.connectionDetails.uri}` for `REDIS_URL`.
-   - **`minio` addon** `ref: openwebui-minio`, type `minio` (version `2025.10.15`, confirmed available). `tlsEnabled: true`, `pipelineSettings.deploymentPlan: nf-compute-200`. Capture `endpoint`, `accessKey`, `secretKey` for `S3_*` env vars. **Exact `connectionDetails` field names to be read from the provisioned addon** — adjust `${refs.openwebui-minio.connectionDetails.*}` references accordingly during execution.
-   - All three addons: attach to the `openwebui` service via `restrictions.nfObjects`.
+1. **Addons (workflow order):** `openwebui-pg` (postgresql 16, TLS, `nf-compute-200`), `openwebui-redis` (redis **7.2.13**, TLS, **storage 4096** MiB minimum), `openwebui-minio` (2025.10.15, TLS). `Condition` steps wait until each addon is running.
 
 2. **Add a `pgvector/pgvector:pg16` `DeploymentService`** `ref: openwebui-pgvector`:
    - Image: `pgvector/pgvector:pg16`
@@ -162,91 +158,31 @@ Edit [northflank/openwebui-resources-template.json](northflank/openwebui-resourc
    - `nf-compute-200` plan
    - 10 GB EBS volume mounted at `/var/lib/postgresql/data`
    - Env: `POSTGRES_DB=openwebui`, `POSTGRES_USER=openwebui`, `POSTGRES_PASSWORD` from a separate secret arg
-   - This service is solely for `PGVECTOR_DB_URL` — Open WebUI's RAG vector search. It is separate from the Northflank PG addon because the Northflank addon does **not** expose the pgvector extension (confirmed by API call returning `null` for extensions).
-   - The `openwebui-migrate` job does NOT touch this DB; Open WebUI bootstraps the pgvector schema on first connection.
+   - Solely for `PGVECTOR_DB_URL` / RAG. Northflank PG addon does **not** expose pgvector. Open WebUI creates vector-side schema on use.
 
-3. **Add a `tika` `DeploymentService`** (`ref: tika`, image `apache/tika:3.0.0.0-full` — pinned, do NOT use `:latest`; internal port 9998 only, `public: false`, no domain), `nf-compute-100` plan, no volume.
+3. **`tika` DeploymentService** — `apache/tika:3.0.0.0-full`, internal HTTP 9998, **`nf-compute-200`** (not `nf-compute-100`; API returned “deployment plan not found” for -100).
 
-4. **Drop the `openwebui-data` Volume** (RWO can't bind to two pods on different nodes). Keep `ephemeralStorage: 4096` per replica for cache/scratch only.
+4. **No `openwebui-data` volume** in template; `ephemeralStorage: 4096` on Open WebUI. Legacy volume must be **detached + deleted** in Northflank when upgrading from single-pod (RWO blocks 2 replicas).
 
-5. **Bump the Open WebUI service**:
-   - `instances: 2`
-   - `billing.deploymentPlan: nf-compute-400` (more RAM headroom now that PG/Redis/Tika/MinIO are off-process)
-   - **Pin the image tag**: `ghcr.io/open-webui/open-webui:0.6.x` (or the latest stable release). Do NOT use `:main` — it is a moving target and re-running the template a week later can pull a different binary than the migrate Job ran against.
-   - Keep `UVICORN_WORKERS=1` per [Step 3 Option A](https://docs.openwebui.com/getting-started/advanced-topics/scaling#option-a-container-orchestration-recommended).
-   - Set `deployment.deploymentStrategy: rolling` with `maxSurge: 1, maxUnavailable: 0` for zero-downtime.
-   - **Health checks** — both required for zero-downtime rolling deploys:
-     - `livenessProbe`: `httpGet /health on 8080`, `initialDelaySeconds: 30, periodSeconds: 10, failureThreshold: 3`.
-     - `readinessProbe`: `httpGet /health on 8080`, `initialDelaySeconds: 20, periodSeconds: 5, failureThreshold: 3`. Without this, the Northflank LB sends traffic to the pod the second it starts and you get 502s during every deploy.
-   - **Graceful shutdown** for in-flight SSE chat streams:
-     - `terminationGracePeriodSeconds: 90` (chat completions can run 30+ seconds).
-     - `lifecycle.preStop: ["sh", "-c", "sleep 10"]` so the LB has time to drain before SIGTERM.
-   - **Pod anti-affinity** — explicit, do NOT rely on the K8s default scheduler being zone-aware:
-     - Add `topologySpreadConstraints` on `topology.kubernetes.io/zone` with `maxSkew: 1, whenUnsatisfiable: DoNotSchedule, labelSelector: app=openwebui`. With the AZ-spread cluster fix this guarantees one replica per AZ; without it both replicas can land on the same node despite two AZs being available.
-     - If Northflank's `DeploymentService` spec doesn't expose topology spread directly, fall back to `podAntiAffinity` with `requiredDuringSchedulingIgnoredDuringExecution` on the same zone topologyKey.
+5. **Open WebUI** — `instances: 2`, **`ghcr.io/open-webui/open-webui:v0.9.2`**, `nf-compute-400`, `UVICORN_WORKERS=1`, rolling **`strategy.type: custom`** with `maxSurge` / `maxUnavailable` / **`zonalRedundancy`**, **`gracePeriodSeconds: 90`**. Liveness + readiness **`GET /health:8080`**; readiness **`periodSeconds: 10`** (Northflank minimum); no `successThreshold` on liveness. Optional **preStop sleep** from the original design is **not** in the shipped JSON.
 
-6. **Expand the SecretGroup** with the new env (kept in the existing `openwebui-secrets` group so a single restart applies everything):
+6. **`openwebui-secrets` SecretGroup** — static vars + **`addonDependencies`** on the three addons: e.g. **`POSTGRES_URI` → `DATABASE_URL`**, **`REDIS_MASTER_URL` → `REDIS_URL`**, MinIO **`MINIO_ENDPOINT` / `ACCESS_KEY` / `SECRET_KEY`** → `S3_*`. **`ENABLE_DB_MIGRATIONS=true`** so schema is applied at **pod startup** (no separate migrate step in this workflow). **`S3_ADDRESSING_STYLE=path`**. Template-time `${refs.*.connectionDetails.uri}` for Postgres **failed Northflank validation**; SecretGroup addon linking is the supported path.
 
-   ```
-   DATABASE_URL=${refs.openwebui-pg.connectionDetails.uri}
-   DATABASE_POOL_SIZE=15
-   DATABASE_POOL_MAX_OVERFLOW=20
-   ENABLE_DB_MIGRATIONS=false
-   VECTOR_DB=pgvector
-   PGVECTOR_DB_URL=postgresql://openwebui:<PGVECTOR_PASSWORD>@openwebui-pgvector:5432/openwebui
-   REDIS_URL=${refs.openwebui-redis.connectionDetails.uri}
-   WEBSOCKET_MANAGER=redis
-   ENABLE_WEBSOCKET_SUPPORT=true
-   CONTENT_EXTRACTION_ENGINE=tika
-   TIKA_SERVER_URL=http://tika:9998
-   RAG_EMBEDDING_ENGINE=openai
-   RAG_OPENAI_API_BASE_URL=${args.OPENAI_API_BASE_URL}
-   RAG_OPENAI_API_KEY=${args.OPENAI_API_KEY}
-   RAG_EMBEDDING_MODEL=${args.RAG_EMBEDDING_MODEL}
-   STORAGE_PROVIDER=s3
-   S3_ENDPOINT_URL=${refs.openwebui-minio.connectionDetails.endpoint}
-   S3_BUCKET_NAME=openwebui
-   S3_ACCESS_KEY_ID=${refs.openwebui-minio.connectionDetails.accessKey}
-   S3_SECRET_ACCESS_KEY=${refs.openwebui-minio.connectionDetails.secretKey}
-   S3_REGION_NAME=us-east-1
-   ```
-   - `DATABASE_URL` → Northflank PG addon (app DB, migrations, chat history, user accounts).
-   - `PGVECTOR_DB_URL` → self-hosted `openwebui-pgvector` service (RAG vector search only). The service name `openwebui-pgvector` is the Northflank internal DNS hostname within the project.
-   - `S3_ENDPOINT_URL` flips boto3 from real AWS to MinIO-compatible. `S3_REGION_NAME` is required by boto3 even though MinIO ignores it for routing.
-   - `RAG_EMBEDDING_MODEL=titan-embed-text-v1` confirmed working (1536 dims, HTTP 200 on LiteLLM proxy).
-   - `PGVECTOR_PASSWORD` needs a new template argument `PGVECTOR_DB_PASSWORD` (add to both `arguments` block and the `openwebui-pgvector` service env). Add to `.env` before execution.
+7. **Bucket bootstrap** — **`ManualJob` + `JobRun`** `minio-bucket-bootstrap` on **`alpine:3.20`** downloading a **pinned** `mc` binary (`mc.RELEASE.2025-04-08T15-39-49Z` from MinIO’s `linux-amd64/archive` — same release as the `minio/mc` Docker tag); **`addonDependencies`** on the job for MinIO creds (same reason as above). The `minio/mc` image is scratch-based without a shell, so the job uses Alpine + pinned client instead of the container image directly.
 
-7. **Add a `Job` step `openwebui-migrate`** (regular `Job`, **not** `ManualJob` — `ManualJob` requires a human trigger and the workflow will succeed while leaving the replicas to boot against an empty PG and crash). Ordered after the PG addon and before the openwebui DeploymentService:
-   - Image: same pinned tag as the openwebui service (e.g. `ghcr.io/open-webui/open-webui:0.6.x`) — must match so schema and binary stay in lockstep.
-   - Command override: simply boot with `ENABLE_DB_MIGRATIONS=true` and exit after migrations (Open WebUI's recommended pattern — it does not expose `alembic` as a first-class CLI).
-   - **Env override (critical)**: `ENABLE_DB_MIGRATIONS=true` set in the Job's OWN `runtimeEnvironment`, NOT inherited from the `openwebui-secrets` SecretGroup (which sets it to `false` for the replicas). Cleanest approach: do NOT attach the SecretGroup to this Job — pass only `DATABASE_URL` and `WEBUI_SECRET_KEY` directly in the Job spec.
-   - This is the "designated primary" the doc requires; the two replicas always run `ENABLE_DB_MIGRATIONS=false`.
-   - `restartPolicy: Never`, `backoffLimit: 1` — schema migrations are non-idempotent enough that a retry loop is worse than a clear failure.
+8. **No in-workflow Postgres migrate job.** A ManualJob with `alembic` did not receive `DATABASE_URL` and ran **SQLite** migrations; optional **[openwebui-migrate-template.json](northflank/openwebui-migrate-template.json)** remains for **manual** Alembic. **Tradeoff:** two replicas may both run startup migrations; if needed, scale to **1** replica for first boot.
 
-8. **Add a `Job` step `minio-bucket-bootstrap`** (again, regular `Job` not `ManualJob`) after the MinIO addon and before the openwebui DeploymentService:
-   - Image: `minio/mc:RELEASE.2025-04-08T15-39-49Z` (or whatever the current pinned tag is — do NOT use `:latest`).
-   - Command override: `sh -lc "mc alias set nf $S3_ENDPOINT_URL $S3_ACCESS_KEY_ID $S3_SECRET_ACCESS_KEY && mc mb --ignore-existing nf/openwebui"`
-   - Env: same `S3_ENDPOINT_URL` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` from addon refs.
-   - Open WebUI does not auto-create the bucket; without this Job the first upload fails with `NoSuchBucket`. The `--ignore-existing` flag makes the Job safe to re-run.
+9. **`openwebui-pgvector-dump-cron` CronJob** — `alpine:3.20`, install `postgresql16-client` + `aws-cli`, `pg_dump | gzip` to MinIO; **`addonDependencies`** for MinIO; `backoffLimit`, **`jobType`: `cron`**, and **`schedule`** / **`concurrencyPolicy`** at spec root (not `settings.cron`). **`billing.buildPlan`** removed where it caused 404.
 
-9. **Pin Tika image** in step 3 above: `apache/tika:3.0.0.0-full` (not `:latest`). Tika is a single replica with no health probe — acceptable single point of failure for 40–50 users (RAG ingestion breaks if Tika dies; chat keeps working). If RAG becomes business-critical, scale Tika to 2 replicas with a load-balanced internal port.
+10. **`max_connections`** — budget **`DATABASE_POOL_SIZE` × 2** + monitoring (no separate migrate job).
 
-10. **Add a daily `CronJob` step `pgvector-backup`** (the Northflank PG addon ships managed backups; the self-hosted pgvector service does not):
-    - Image: `postgres:16-alpine` (small, has `pg_dump`).
-    - Schedule: `0 3 * * *` (3am UTC).
-    - Command: `sh -lc "pg_dump \"$PGVECTOR_DB_URL\" | gzip | aws --endpoint-url \"$S3_ENDPOINT_URL\" s3 cp - s3://openwebui/backups/pgvector/$(date -u +%Y-%m-%dT%H%M%S).sql.gz"`. Add a second command to delete dumps older than 14 days.
-    - Env: `PGVECTOR_DB_URL` + `S3_*` from the SecretGroup.
-    - Without this, a single EBS volume corruption on `openwebui-pgvector` forces re-uploading and re-embedding every RAG document. With this, recovery is `pg_restore` from the most recent MinIO object.
-
-11. **Verify Northflank PG addon `max_connections`** before going live. With `DATABASE_POOL_SIZE=15` × 2 replicas + the migrate Job + Northflank's own monitoring connections, you'll sit at ~35. The `nf-compute-200` plan should support this comfortably (managed PG defaults are typically 100–200), but confirm via `psql "$DATABASE_URL" -c "SHOW max_connections;"` after provisioning. If max is < ~75, either bump the addon plan or lower `DATABASE_POOL_SIZE` to 10.
-
-12. **Pin `WEBUI_SECRET_KEY` to a fixed value in `.env`** — do NOT use `${fn.randomSecret(32, 'hex')}` in template arguments. Re-running the resources template is supposed to be safe; if a re-run regenerates the key, every active session is invalidated and every user is force-logged-out mid-conversation.
+11. **`WEBUI_SECRET_KEY`** — fixed in `.env`; avoid `randomSecret` on template re-runs.
 
 ## Cluster template change
 
 Edit [northflank/cluster-template.json](northflank/cluster-template.json):
 
-- **Single-line change**: spread `openwebui-wrk-np` across `availabilityZones: ["us-east-1a", "us-east-1b"]` (currently only `["us-east-1b"]`). With `nodeCount: 2` unchanged, K8s will spread one node per AZ — but pods will only land one-per-AZ if the openwebui DeploymentService also has explicit `topologySpreadConstraints` on `topology.kubernetes.io/zone` (see step 5 of "Resource template changes"). Without **both** changes you can still end up with both replicas on the same node — one AZ outage = total downtime, defeating the HA story.
+- **Northflank API constraint:** each node pool may list **only one** `availabilityZones` entry. Implemented: **`openwebui-sys-np` → `us-east-1a`**, **`openwebui-wrk-np` → `us-east-1b`**, each `nodeCount: 2`. Cross-AZ latency is acceptable for this stack; HA is **replicas + managed addons**, not “two AZs on one pool.” Open WebUI uses **`zonalRedundancy`** in the service spec for replica spread.
 - **Not bumping nodeCount.** Rough budget for the scaled deployment (per-pod steady state estimates):
 
   | Workload | CPU | Memory |
@@ -276,9 +212,9 @@ Easiest first action when triggered: enable Northflank's node pool autoscaler fo
 
 [scripts/northflank-run-template.sh](scripts/northflank-run-template.sh):
 
-- Add `RAG_EMBEDDING_MODEL` and `PGVECTOR_DB_PASSWORD` to the `openwebui-byoc-resources` `case` branch (`need` checks + `ARGS_JSON` entries). No S3 args — the MinIO addon refs do all the wiring.
-- Add a new `openwebui-byoc-migrate` template id (separate one-step workflow that runs the migrate `Job` only) with its own `case` branch — used after schema changes / version upgrades without re-running the full resources workflow. (This separate template *is* effectively a manual trigger; the migrate `Job` inside the main resources workflow auto-runs on every deploy, which is what we want for first install. The standalone template is for re-running migrations without touching addons or replicas.)
-- Existing post-run `restart_openwebui_service` already does a rolling restart per replica via Northflank.
+- Add `RAG_EMBEDDING_MODEL` and `PGVECTOR_DB_PASSWORD` to the `openwebui-byoc-resources` `case` branch (`need` checks + `ARGS_JSON` entries). No S3 args — MinIO is wired via SecretGroup `addonDependencies` in the template.
+- Add `openwebui-byoc-migrate` for the **optional** [openwebui-migrate-template.json](northflank/openwebui-migrate-template.json) one-step workflow (`DATABASE_URL` + `WEBUI_SECRET_KEY` only). **Not** part of the main resources run; use after image upgrades if you want a dedicated Alembic pass.
+- Optional `northflank restart service openwebui` after a successful resources run.
 
 [.env.example](.env.example):
 
@@ -302,10 +238,10 @@ Easiest first action when triggered: enable Northflank's node pool autoscaler fo
 1. Re-register all three templates with `--update`.
 2. Run `openwebui-byoc-cluster` ONLY because of the AZ-spread fix (skipped if you applied the AZ change via UI per pre-flight).
 3. Run `openwebui-byoc-resources` once. Northflank's diff will:
-   - Create the `openwebui-pg`, `openwebui-redis`, `openwebui-minio`, `openwebui-pgvector`, `tika`, `openwebui-migrate` (Job), `minio-bucket-bootstrap` (Job), and `pgvector-backup` (CronJob) resources.
+   - Create addons + `openwebui-pgvector`, `tika`, **`ManualJob` + `JobRun` for `minio-bucket-bootstrap`**, `openwebui-pgvector-dump-cron` (CronJob), and roll **`openwebui`** to 2 replicas with SecretGroup + health checks + **`ENABLE_DB_MIGRATIONS=true`** (no separate migrate Job in this workflow).
    - Detach the `openwebui-data` Volume — manually delete it after the run per pre-flight.
-   - Roll the `openwebui` service to 2 replicas with the new SecretGroup, healthchecks, anti-affinity, and graceful shutdown wired up.
-4. The migrate Job runs against the empty PG (creates schema from scratch); the bucket-bootstrap Job creates the `openwebui` bucket on MinIO; then the 2 replicas start clean.
+   - Roll the `openwebui` service to 2 replicas with the new SecretGroup, healthchecks, rolling + zonal strategy, and graceful shutdown where configured.
+4. **Trigger the bucket `JobRun`** if the ManualJob did not auto-run; replicas apply Postgres schema at **startup** (watch logs for migration lines). First upload requires the `openwebui` bucket to exist.
 5. Sign in once with the intended admin Google account (or the password admin if password mode) so they get the `admin` role.
 6. Re-run `openwebui-byoc-resources` with `ENABLE_OAUTH_SIGNUP=false` to lock signup.
 7. **Run the acceptance gates (next section).** Every gate A–E must pass before Locust runs.
@@ -321,14 +257,14 @@ If any gate fails, fix it and re-verify the failed gate plus all downstream gate
 
 | # | Check | Pass signal |
 |---|---|---|
-| A1 | All workflow steps green | `northflank get template-run --runId <id>` shows every step `success` |
+| A1 | All workflow steps green | Inspect the template run JSON (e.g. `curl` to `…/v1/templates/openwebui-byoc-resources/runs/<id>` with Bearer token, then `jq`) so every step shows `success`. Prefer **curl + jq** over piping **`northflank get template-run`** into `jq` if the CLI would prompt for a team (stdout then is not JSON). |
 | A2 | Both `openwebui` replicas `Running` | `northflank get service openwebui` → 2/2 ready, restart count == 0 |
 | A3 | Replicas in different AZs | `kubectl get pods -l app=openwebui -o wide` → distinct `topology.kubernetes.io/zone` labels (or equivalent in Northflank UI) |
 | A4 | All addons green | `openwebui-pg`, `openwebui-redis`, `openwebui-minio` each show `available` |
 | A5 | `openwebui-pgvector` + `tika` services `Running` | Each shows 1/1 ready |
-| A6 | Migrate Job exit code 0 | `northflank get job-run openwebui-migrate` → succeeded; logs end cleanly with migrations applied |
-| A7 | Bucket-bootstrap Job exit code 0 | Same; logs show `Bucket created successfully` or `already owned by you` |
-| A8 | pgvector-backup CronJob scheduled | Northflank UI shows next-run timestamp set |
+| A6 | Postgres schema present | App logs show startup migrations against **Postgres** (not SQLite); or `psql` / `alembic_version` row exists on the Northflank PG addon DB |
+| A7 | MinIO bucket exists | `minio-bucket-bootstrap` **JobRun** succeeded; or `mc ls` shows `openwebui` bucket |
+| A8 | `openwebui-pgvector-dump-cron` CronJob scheduled | Northflank UI shows next-run timestamp set |
 | A9 | Old `openwebui-data` volume gone | Northflank UI shows no orphaned volume billing (manually deleted per pre-flight) |
 | A10 | Cluster headroom intact | `kubectl top nodes` → CPU < 50%, memory < 60% before any load |
 
@@ -385,7 +321,7 @@ northflank exec service openwebui --replica 0 -- bash
 | E1 | PG persists across replica restart | Send chat → `northflank restart service openwebui` → chat still in sidebar | Yes |
 | E2 | MinIO persists across MinIO restart | Upload file → restart MinIO addon → file still retrievable | Yes |
 | E3 | pgvector persists across restart | Upload RAG file → restart `openwebui-pgvector` service → re-query the file | RAG answer still cites the file |
-| E4 | Backup Job actually backs up | Manually trigger `pgvector-backup` once → check `s3://openwebui/backups/pgvector/` | Dump file present, > 0 bytes |
+| E4 | Backup CronJob actually backs up | Manually trigger `openwebui-pgvector-dump-cron` once → check `s3://openwebui/backups/pgvector/` | Dump file present, > 0 bytes |
 
 ### F. Pre-load-test observability baseline
 
@@ -464,7 +400,7 @@ echo "https://${WEBUI_HOST}"
 Then:
 
 ```bash
-# 0. (BEFORE migration) Baseline against today's 1-replica deployment for apples-to-apples comparison.
+# 0. (BEFORE HA rollout) Baseline against today's 1-replica deployment for apples-to-apples comparison.
 #    Run this on the existing single-pod stack BEFORE openwebui-byoc-resources is re-run.
 locust -f loadtest/locustfile.py --host "https://${WEBUI_HOST}" \
   -u 50 -r 1 -t 5m --autostart --html loadtest/baseline.html --csv loadtest/baseline

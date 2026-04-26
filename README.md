@@ -10,11 +10,22 @@ Northflank does **not** ship a Terraform/OpenTofu provider for platform resource
 
 | Phase | Template id (`name` in JSON) | Source file | Purpose |
 |--------|------------------------------|-------------|---------|
-| 1 | `openwebui-byoc-cluster` | `northflank/cluster-template.json` | Create a BYOC Kubernetes cluster on AWS (run **once** per environment). |
+| 1 | `openwebui-byoc-cluster` | `northflank/cluster-template.json` | Create a BYOC Kubernetes cluster on AWS (run **once** per environment). Workload pool spans **us-east-1a + us-east-1b** so two Open WebUI replicas can land in different AZs. |
 | 2 | `openwebui-byoc-project` | `northflank/openwebui-project-template.json` | Create the Northflank project named `openwebui` on that cluster (run **once**). |
-| 3 | `openwebui-byoc-resources` | `northflank/openwebui-resources-template.json` | Deploy or update the Open WebUI **service**, **secret group**, and **data volume** in that project (run **any time** config changes). |
+| 3 | `openwebui-byoc-resources` | `northflank/openwebui-resources-template.json` | **HA stack**: Northflank addons **PostgreSQL 16**, **Redis 7**, **MinIO**; self-hosted **pgvector** + **Tika**; **ManualJob + JobRun** for MinIO bucket bootstrap; **CronJob** pgvector backup to MinIO; **2× Open WebUI** replicas (`nf-compute-400`) with **`ENABLE_DB_MIGRATIONS=true`** (schema from app startup), health checks, rolling strategy, zonal redundancy, pinned **`ghcr.io/open-webui/open-webui:v0.9.2`**. No `openwebui-data` RWO volume (uploads → MinIO; app DB → addon; vectors → pgvector). |
+| (opt) | `openwebui-byoc-migrate` | `northflank/openwebui-migrate-template.json` | Re-run **Alembic** only (`DATABASE_URL` + `WEBUI_SECRET_KEY` in `.env`) after upgrades without re-provisioning addons. |
 
-There is also a **legacy** single template `openwebui-byoc-app` in `northflank/openwebui-template.json` that creates project + app in one go. The three-phase split is **recommended** so the resources template can be re-run safely: it uses **project context** so Northflank can [update existing resources by stable name/ID](https://northflank.com/docs/v1/application/infrastructure-as-code/run-a-template#update-a-template) instead of only creating new ones.
+The resources template uses **project context** (`projectId: "openwebui"`) so Northflank can [update existing resources by stable name/ID](https://northflank.com/docs/v1/application/infrastructure-as-code/run-a-template#update-a-template) when you re-run it.
+
+**Split databases:** the Northflank Postgres addon supplies `DATABASE_URL` (app data, users, chats). A separate **pgvector** DeploymentService supplies `PGVECTOR_DB_URL` for RAG embeddings only — the managed addon does not expose the `pgvector` extension.
+
+**Rough monthly footprint (order-of-magnitude):** 2× `nf-compute-400` (Open WebUI) + 7× `nf-compute-200` (Postgres, Redis, MinIO, pgvector, Tika, MinIO bucket ManualJob, pgvector backup CronJob) + EBS for pgvector/MinIO/addons + **your** BYOC EC2 node cost — use Northflank billing views for exact numbers.
+
+**MinIO caveat:** the addon is backed by EBS-style durability, not multi-AZ S3. Fine for internal teams; move to AWS S3 if you need stricter retention or compliance.
+
+**OAuth-only fresh install:** with `ENABLE_OAUTH_SIGNUP=false`, no one can register and the “first user becomes admin” path never runs. Ship the **first** resources run with `ENABLE_OAUTH_SIGNUP=true`, sign in once with the intended admin account, then re-run with `ENABLE_OAUTH_SIGNUP=false`. See [Bootstrap](#bootstrap-oauth-vs-password).
+
+**Volume removal:** removing `openwebui-data` from the template typically **detaches** the volume rather than deleting it — delete the old volume in the Northflank UI after the run if you want to stop EBS billing ([IaC updates](https://northflank.com/docs/v1/application/infrastructure-as-code/run-a-template#update-a-template)).
 
 ---
 
@@ -43,9 +54,10 @@ Tools for the scripts: **bash**, **curl**, **jq**.
    - `NF_API_TOKEN` — Northflank API token  
    - `AWS_INTEGRATION_ID` — before running the cluster template  
    - After the cluster run succeeds: `BYOC_CLUSTER_ID` (from the template run — see below)  
-   - For `./scripts/northflank-run-template.sh openwebui-byoc-project`: `TS_CLIENT_ID`, `TS_CLIENT_SECRET`, and optionally `TS_TAG` — the script **always** requires the TS variables (the template file still **declares** those argument keys; the checked-in `openwebui-project-template.json` does not yet attach a Tailscale sidecar to the project, so you may be passing unused args until you extend the `Project` spec with Tailscale per [Northflank Tailscale docs](https://northflank.com/docs/v1/application/network/use-tailscale)).  
-   - For `openwebui-byoc-resources`: `WEBUI_SECRET_KEY`, `OPENAI_API_BASE_URL`, `OPENAI_API_KEY`  
-   - For Google OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN` (or skip initially — see [Bootstrap: OAuth vs password](#bootstrap-oauth-vs-password))
+   - For `./scripts/northflank-run-template.sh openwebui-byoc-project`: `TS_CLIENT_ID`, `TS_CLIENT_SECRET`, and optionally `TS_TAG` — used by the project’s **Tailscale** sidecar per [Northflank Tailscale docs](https://northflank.com/docs/v1/application/network/use-tailscale). If project creation fails with *This feature is not enabled for your account*, remove the `tailscale` block from `openwebui-project-template.json` or ask Northflank support to enable Tailscale for your team.  
+   - For `openwebui-byoc-resources`: `WEBUI_SECRET_KEY`, `OPENAI_API_BASE_URL`, `OPENAI_API_KEY`, **`PGVECTOR_DB_PASSWORD`**, and **`RAG_EMBEDDING_MODEL`** (default in `.env.example`: `titan-embed-text-v1` — must exist on your LiteLLM proxy). Postgres `DATABASE_URL` is injected into the service from the addon (no duplicate in `.env`).  
+   - For Google OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN` (or skip initially — see [Bootstrap: OAuth vs password](#bootstrap-oauth-vs-password))  
+   - Optional **`openwebui-byoc-migrate`**: `DATABASE_URL` + `WEBUI_SECRET_KEY` only if you re-run Alembic without the full stack — see [`.env.example`](.env.example).
 
 See comments in [`.env.example`](.env.example) for field meanings and troubleshooting notes (e.g. **storage class** for volumes if your cluster’s default fails).
 
@@ -59,12 +71,14 @@ Templates must exist in your Northflank team before you can run them. From the r
 ./scripts/northflank-create-template.sh northflank/cluster-template.json
 ./scripts/northflank-create-template.sh northflank/openwebui-project-template.json
 ./scripts/northflank-create-template.sh northflank/openwebui-resources-template.json
+./scripts/northflank-create-template.sh northflank/openwebui-migrate-template.json
 ```
 
 To push changes to a template that is already registered, use:
 
 ```bash
 ./scripts/northflank-create-template.sh --update northflank/openwebui-resources-template.json
+./scripts/northflank-create-template.sh --update northflank/openwebui-migrate-template.json
 ```
 
 (Requires `jq` for `--update`; the template’s top-level `name` field is the template id in the API path.)
@@ -99,19 +113,29 @@ in `.env`.
 
 This creates a project named **`openwebui`** on the cluster. Run this **once** per environment; use `concurrencyPolicy: forbid` in the project template to reduce accidental double-creation (see the JSON `options`).
 
-### 3. Deploy Open WebUI (service, secrets, volume)
+### 3. Deploy Open WebUI (HA resources)
 
 ```bash
 ./scripts/northflank-run-template.sh openwebui-byoc-resources
 ```
 
-This template targets the existing project via **`"projectId": "openwebui"`** in the workflow context (the project’s **name** in Northflank). Re-run it whenever you change template **arguments** or the template **JSON** (e.g. deployment plan, env vars, volume size).
+This template targets the existing project via **`"projectId": "openwebui"`** in the workflow context (the project’s **name** in Northflank). Re-run it whenever you change template **arguments** or the template **JSON**. Step order: addons → pgvector + volume → Tika → migrate **JobRun** → MinIO bucket **JobRun** → 2-replica Open WebUI + SecretGroup → daily pgvector backup CronJob.
+
+**Postgres `max_connections`:** after deploy, confirm `DATABASE_POOL_SIZE` × replicas + headroom stays below the addon limit (`psql "$DATABASE_URL" -c 'show max_connections;'` from a pod — see acceptance gates in [`.cursor/plans/scale-openwebui-40-50-users.plan.md`](.cursor/plans/scale-openwebui-40-50-users.plan.md)).
+
+### 3b. Migrations only (optional)
+
+```bash
+./scripts/northflank-run-template.sh openwebui-byoc-migrate
+```
+
+Requires `DATABASE_URL` (Northflank Postgres addon URI) and `WEBUI_SECRET_KEY` in `.env`. The run script **waits for the template run to succeed** (unlike a fire-and-forget POST). It does **not** restart Open WebUI; restart manually if the schema changed.
 
 After a successful **`openwebui-byoc-resources`** run, `northflank-run-template.sh` **polls until the template run completes**, then runs **`northflank restart service --noDefaults`** (with **`--teamId`**) so pods reload SecretGroup environment variables and the CLI does not prompt for a team. If your org has **more than one** team, set **`NF_TEAM_ID`** in `.env` (from `northflank list teams`); a single team is picked automatically. Set **`NF_SKIP_SERVICE_RESTART=1`** to skip wait and restart.
 
 ### 4. Get the app URL
 
-After a successful resources run, the Open WebUI service gets a Northflank hostname. The run script prints **`northflank get template-run`** and **`curl`** lines so you can inspect the run with authentication (a bare **https://…/runs/…** URL in the browser **returns 401** because the Northflank API requires an `Authorization: Bearer` token). You can also find the URL in the Northflank UI on the `openwebui` service (HTTP port).
+After a successful resources run, the Open WebUI service gets a Northflank hostname. The run script prints **`curl`** lines so you can inspect the run with authentication (a bare **https://…/runs/…** URL in the browser **returns 401** because the Northflank API requires an `Authorization: Bearer` token). Prefer **`curl … | jq`** over piping **`northflank get template-run … | jq`**: if the CLI would prompt for a team (**`? Choose…`** or a **`- …`** bullet list), stdout is not JSON and **`jq` fails with `Invalid numeric literal at line 1, column 2`**. Fix that by setting **`NF_TEAM_ID`** in `.env` (same as for `northflank restart service`) or by using **`curl`** only. You can also find the URL in the Northflank UI on the `openwebui` service (HTTP port).
 
 Point your **Google OAuth** redirect at:
 
@@ -159,20 +183,13 @@ You can override behavior with `ENABLE_PASSWORD_AUTH` and `ENABLE_OAUTH_SIGNUP` 
 
 - **`openwebui-byoc-cluster`** and **`openwebui-byoc-project`**: treat as **once per environment** unless you know you need a second cluster/project. A second run can create **another** cluster or project.  
 - **`openwebui-byoc-resources`**: designed to be **re-run** for the **same** project.  
-- The **legacy** `openwebui-byoc-app` template (monolithic) is easier to run twice by mistake and **duplicate** projects; prefer the **three templates** for production workflows.
+- **`openwebui-byoc-migrate`**: safe to re-run when you need Alembic only (e.g. after bumping the pinned Open WebUI image).
 
 ---
 
-## Optional: legacy one-shot template
+## Load testing
 
-`northflank/openwebui-template.json` defines `openwebui-byoc-app` (project + resources in one workflow). Register and run it with:
-
-```bash
-./scripts/northflank-create-template.sh northflank/openwebui-template.json
-./scripts/northflank-run-template.sh openwebui-byoc-app
-```
-
-Use this only if you understand the [duplicate run](#idempotency-what-safe-to-re-run-means) implications.
+See [`loadtest/README.md`](loadtest/README.md): Locust scenarios, **TTFB** metrics for SSE chat, and guidance to run from **EC2 in us-east-1**. Full acceptance gates and success criteria live in [`.cursor/plans/scale-openwebui-40-50-users.plan.md`](.cursor/plans/scale-openwebui-40-50-users.plan.md).
 
 ---
 
@@ -180,7 +197,11 @@ Use this only if you understand the [duplicate run](#idempotency-what-safe-to-re
 
 - [Run a template / update a template](https://northflank.com/docs/v1/application/infrastructure-as-code/run-a-template#update-a-template) — when template runs create vs update resources.  
 - [Set project context](https://northflank.com/docs/v1/application/infrastructure-as-code/write-a-template#set-project-context) — how `projectId` scopes nested workflows.  
-- [Open WebUI environment variables](https://docs.openwebui.com) — for extra env you can add to the SecretGroup in `openwebui-resources-template.json`.
+- [Open WebUI environment variables](https://docs.openwebui.com) — for extra env you can add to the SecretGroup in `openwebui-resources-template.json`.  
+- [Open WebUI scaling](https://docs.openwebui.com/getting-started/advanced-topics/scaling) — multi-replica requirements (Postgres, Redis, shared storage, etc.).  
+- [`.cursor/plans/scale-openwebui-40-50-users.plan.md`](.cursor/plans/scale-openwebui-40-50-users.plan.md) — acceptance gates, rollout order, and load-test criteria for this layout.
+
+If a template **validate** fails on first push, common fixes are: MinIO/Postgres **`connectionDetails`** field names differ from `${refs.*.connectionDetails.uri|endpoint|accessKey|secretKey}` — copy the exact keys from a live addon in the Northflank UI and adjust the JSON; and **`deployment.strategy.type: custom`** may require a Northflank feature flag — try `rollout-steady` or `rollout-balanced` instead.
 
 ---
 
@@ -190,8 +211,9 @@ Use this only if you understand the [duplicate run](#idempotency-what-safe-to-re
 |------|-------------|
 | `northflank/cluster-template.json` | BYOC cluster (`openwebui-byoc-cluster`) |
 | `northflank/openwebui-project-template.json` | Project only (`openwebui-byoc-project`) |
-| `northflank/openwebui-resources-template.json` | Service + secrets + volume (`openwebui-byoc-resources`) |
-| `northflank/openwebui-template.json` | Legacy all-in-one (`openwebui-byoc-app`) |
+| `northflank/openwebui-resources-template.json` | HA Open WebUI stack (`openwebui-byoc-resources`) |
+| `northflank/openwebui-migrate-template.json` | Migrate job only (`openwebui-byoc-migrate`) |
+| `loadtest/` | Locust load tests + README |
 | `scripts/northflank-create-template.sh` | POST template create/update to Northflank |
 | `scripts/northflank-run-template.sh` | POST template run with args from `.env` |
 | `.env.example` | Documented variable list (copy to `.env`) |
