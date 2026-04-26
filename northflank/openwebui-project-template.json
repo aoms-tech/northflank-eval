@@ -26,7 +26,28 @@
             "color": "#6366F1",
             "clusterId": "${args.BYOC_CLUSTER_ID}",
             "networking": {
-              "allowedIngressProjects": []
+              "allowedIngressProjects": [],
+              "tailscale": {
+                "enabled": true,
+                "authKeyTags": ["${args.TS_TAG}"],
+                "restrictions": {
+                  "enabled": true,
+                  "tags": ["northflank"],
+                  "tagMatchCondition": "or"
+                },
+                "options": {
+                  "autoRedeployOnRegeneration": true,
+                  "applyToAddons": false,
+                  "applyToAddonJobs": false
+                },
+                "tailscaleOptions": {
+                  "acceptRoutes": true
+                },
+                "secrets": {
+                  "clientId": "${args.TS_CLIENT_ID}",
+                  "clientSecret": "${args.TS_CLIENT_SECRET}"
+                }
+              }
             }
           }
         }
