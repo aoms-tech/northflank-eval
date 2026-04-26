@@ -41,14 +41,19 @@
                 "availabilityZones": ["us-east-1a"]
               },
               {
-                "id": "openwebui-wrk-np",
-                "providerId": "openwebui-workload",
-                "nodeType": "t3.xlarge",
+                "id": "openwebui-wrk-r6a",
+                "providerId": "openwebui-workload-r6a",
+                "nodeType": "r6a.xlarge",
                 "nodeCount": 2,
                 "diskSize": 80,
                 "defaultPool": true,
                 "preemptible": false,
-                "availabilityZones": ["us-east-1b"]
+                "availabilityZones": ["us-east-1b"],
+                "autoscaling": {
+                  "enabled": true,
+                  "min": 2,
+                  "max": 4
+                }
               }
             ],
             "settings": {
