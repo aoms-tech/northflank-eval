@@ -47,8 +47,12 @@
               {
                 "scheduling": {
                   "interval": "daily",
-                  "minute": [15],
-                  "hour": [1]
+                  "minute": [
+                    15
+                  ],
+                  "hour": [
+                    1
+                  ]
                 },
                 "backupType": "dump",
                 "compressionType": "gz",
@@ -57,9 +61,15 @@
               {
                 "scheduling": {
                   "interval": "weekly",
-                  "minute": [0],
-                  "hour": [2],
-                  "day": [6]
+                  "minute": [
+                    0
+                  ],
+                  "hour": [
+                    2
+                  ],
+                  "day": [
+                    6
+                  ]
                 },
                 "backupType": "dump",
                 "compressionType": "gz",
@@ -86,8 +96,12 @@
               {
                 "scheduling": {
                   "interval": "daily",
-                  "minute": [30],
-                  "hour": [4]
+                  "minute": [
+                    30
+                  ],
+                  "hour": [
+                    4
+                  ]
                 },
                 "backupType": "snapshot",
                 "retentionTime": 3
@@ -114,8 +128,12 @@
               {
                 "scheduling": {
                   "interval": "daily",
-                  "minute": [45],
-                  "hour": [5]
+                  "minute": [
+                    45
+                  ],
+                  "hour": [
+                    5
+                  ]
                 },
                 "backupType": "snapshot",
                 "retentionTime": 14
@@ -123,9 +141,15 @@
               {
                 "scheduling": {
                   "interval": "weekly",
-                  "minute": [0],
-                  "hour": [7],
-                  "day": [6]
+                  "minute": [
+                    0
+                  ],
+                  "hour": [
+                    7
+                  ],
+                  "day": [
+                    6
+                  ]
                 },
                 "backupType": "snapshot",
                 "retentionTime": 90
@@ -366,15 +390,21 @@
                 "keys": [
                   {
                     "keyName": "MINIO_ENDPOINT",
-                    "aliases": ["S3_ENDPOINT_URL"]
+                    "aliases": [
+                      "S3_ENDPOINT_URL"
+                    ]
                   },
                   {
                     "keyName": "ACCESS_KEY",
-                    "aliases": ["S3_ACCESS_KEY_ID"]
+                    "aliases": [
+                      "S3_ACCESS_KEY_ID"
+                    ]
                   },
                   {
                     "keyName": "SECRET_KEY",
-                    "aliases": ["S3_SECRET_ACCESS_KEY"]
+                    "aliases": [
+                      "S3_SECRET_ACCESS_KEY"
+                    ]
                   }
                 ]
               }
@@ -409,9 +439,10 @@
               "deploymentPlan": "openwebui-app"
             },
             "deployment": {
-              "instances": 2,
+              "instances": 1,
               "docker": {
-                "configType": "default"
+                "configType": "customCommand",
+                "customCommand": "sh -c 'echo aW1wb3J0IG9zLCBzb2NrZXQsIHRpbWUsIHJlCnUgPSBvcy5lbnZpcm9uLmdldCgnREFUQUJBU0VfVVJMJywgJycpCmkgPSB1LmZpbmQoJywnKTsgaiA9IHUucmZpbmQoJy8nKQpvcy5lbnZpcm9uWydEQVRBQkFTRV9VUkwnXSA9IHVbOmldK3VbajpdIGlmIGk+MCBlbHNlIHUKZGJfdXJsID0gb3MuZW52aXJvblsnREFUQUJBU0VfVVJMJ10KbSA9IHJlLnNlYXJjaChyJ0AoW146L10rKTooXGQrKS8nLCBkYl91cmwpCmlmIG06CiAgICBob3N0LCBwb3J0ID0gbS5ncm91cCgxKSwgaW50KG0uZ3JvdXAoMikpCiAgICB3aGlsZSBUcnVlOgogICAgICAgIHRyeToKICAgICAgICAgICAgcyA9IHNvY2tldC5jcmVhdGVfY29ubmVjdGlvbigoaG9zdCwgcG9ydCksIHRpbWVvdXQ9MykKICAgICAgICAgICAgcy5jbG9zZSgpOyBwcmludCgncG9zdGdyZXMgcmVhZHknLCBmbHVzaD1UcnVlKTsgYnJlYWsKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwcmludCgnd2FpdGluZyBmb3IgcG9zdGdyZXMuLi4nLCBmbHVzaD1UcnVlKTsgdGltZS5zbGVlcCgyKQpvcy5leGVjdnAoJ2Jhc2gnLCBbJ2Jhc2gnLCAnL2FwcC9iYWNrZW5kL3N0YXJ0LnNoJ10pCg== | base64 -d | python3'"
               },
               "external": {
                 "imagePath": "ghcr.io/open-webui/open-webui:v0.9.2"
@@ -429,8 +460,8 @@
                   "maxSurge": 1,
                   "maxUnavailable": 0,
                   "zonalRedundancy": {
-                    "type": "required",
-                    "minZones": 2
+                    "type": "preferred",
+                    "minZones": 1
                   }
                 }
               }
@@ -455,7 +486,7 @@
                 "type": "livenessProbe",
                 "path": "/health",
                 "port": 8080,
-                "initialDelaySeconds": 30,
+                "initialDelaySeconds": 120,
                 "periodSeconds": 10,
                 "timeoutSeconds": 5,
                 "failureThreshold": 3
@@ -465,7 +496,7 @@
                 "type": "readinessProbe",
                 "path": "/health",
                 "port": 8080,
-                "initialDelaySeconds": 20,
+                "initialDelaySeconds": 90,
                 "periodSeconds": 10,
                 "timeoutSeconds": 5,
                 "failureThreshold": 3,
@@ -474,6 +505,21 @@
             ],
             "runtimeEnvironment": {
               "UVICORN_WORKERS": "1"
+            },
+            "autoscaling": {
+              "horizontal": {
+                "enabled": true,
+                "minReplicas": 1,
+                "maxReplicas": 5,
+                "cpu": {
+                  "enabled": true,
+                  "thresholdPercentage": 80
+                },
+                "memory": {
+                  "enabled": true,
+                  "thresholdPercentage": 80
+                }
+              }
             }
           }
         },
@@ -528,7 +574,9 @@
                 "keys": [
                   {
                     "keyName": "POSTGRES_URI",
-                    "aliases": ["DATABASE_URL"]
+                    "aliases": [
+                      "DATABASE_URL"
+                    ]
                   }
                 ]
               },
@@ -537,7 +585,9 @@
                 "keys": [
                   {
                     "keyName": "REDIS_MASTER_URL",
-                    "aliases": ["REDIS_URL"]
+                    "aliases": [
+                      "REDIS_URL"
+                    ]
                   }
                 ]
               },
@@ -546,15 +596,21 @@
                 "keys": [
                   {
                     "keyName": "MINIO_ENDPOINT",
-                    "aliases": ["S3_ENDPOINT_URL"]
+                    "aliases": [
+                      "S3_ENDPOINT_URL"
+                    ]
                   },
                   {
                     "keyName": "ACCESS_KEY",
-                    "aliases": ["S3_ACCESS_KEY_ID"]
+                    "aliases": [
+                      "S3_ACCESS_KEY_ID"
+                    ]
                   },
                   {
                     "keyName": "SECRET_KEY",
-                    "aliases": ["S3_SECRET_ACCESS_KEY"]
+                    "aliases": [
+                      "S3_SECRET_ACCESS_KEY"
+                    ]
                   }
                 ]
               }
@@ -627,15 +683,21 @@
                 "keys": [
                   {
                     "keyName": "MINIO_ENDPOINT",
-                    "aliases": ["S3_ENDPOINT_URL"]
+                    "aliases": [
+                      "S3_ENDPOINT_URL"
+                    ]
                   },
                   {
                     "keyName": "ACCESS_KEY",
-                    "aliases": ["AWS_ACCESS_KEY_ID"]
+                    "aliases": [
+                      "AWS_ACCESS_KEY_ID"
+                    ]
                   },
                   {
                     "keyName": "SECRET_KEY",
-                    "aliases": ["AWS_SECRET_ACCESS_KEY"]
+                    "aliases": [
+                      "AWS_SECRET_ACCESS_KEY"
+                    ]
                   }
                 ]
               }
